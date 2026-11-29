@@ -45,6 +45,12 @@ if [[ -z "${API_IMAGE:-}" ]]; then
 fi
 export API_IMAGE
 
+# Сертификаты НУЦ Минцифры: без них запросы к API Max не проходят проверку TLS.
+if [[ -d "${APP_DIR}/infra/certs" ]]; then
+  cp "${APP_DIR}"/infra/certs/*.crt /usr/local/share/ca-certificates/
+  update-ca-certificates >/dev/null
+fi
+
 if [[ -n "${GHCR_TOKEN:-}" && -n "${GHCR_USER:-}" ]]; then
   echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USER}" --password-stdin
 fi

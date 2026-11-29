@@ -1,5 +1,12 @@
 FROM python:3.12-slim
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY infra/certs/*.crt /usr/local/share/ca-certificates/
+RUN update-ca-certificates
+
 RUN useradd --system --create-home --uid 10001 appuser
 
 WORKDIR /app
