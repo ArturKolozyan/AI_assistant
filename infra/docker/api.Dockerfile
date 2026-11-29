@@ -7,6 +7,9 @@ RUN apt-get update \
 COPY infra/certs/*.crt /usr/local/share/ca-certificates/
 RUN update-ca-certificates
 
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+ENV REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+
 RUN useradd --system --create-home --uid 10001 appuser
 
 WORKDIR /app
@@ -16,6 +19,7 @@ RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r /app/requirements.txt
 
 COPY backend/app /app/app
+COPY kb /app/kb
 
 USER appuser
 EXPOSE 8000

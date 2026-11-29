@@ -56,5 +56,6 @@ forbidden_modules =
     pydantic_settings
     sqlalchemy
     httpx
+    psycopg
     uvicorn
 allow_indirect_imports = False
