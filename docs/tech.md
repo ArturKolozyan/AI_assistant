@@ -55,7 +55,7 @@ API Max использует сертификаты НУЦ Минцифры. О�
 
 ## GigaChat
 
-Ключ доступа берётся из `GIGACHAT_CREDENTIALS`. Область доступа в коде фиксируется как `GIGACHAT_API_PERS`, отдельной переменной окружения для неё нет.
+Ответы пишет модель `GigaChat/GigaChat-4-708B-A41` через OpenAI-совместимый API Cloud.ru Foundation Models: `POST https://foundation-models.api.cloud.ru/v1/chat/completions`. Ключ берётся из `GIGACHAT_CREDENTIALS` и передаётся в заголовке `Authorization: Bearer`. Отдельного запроса за токеном OAuth нет, область `GIGACHAT_API_PERS` не используется.
 
 В запрос к модели не попадают персональные данные из события Max и не попадает база знаний целиком.
 
@@ -68,7 +68,7 @@ API Max использует сертификаты НУЦ Минцифры. О�
 | `DOMAIN` | Имя хоста для Caddy, сертификата и URL webhook `https://<DOMAIN>/webhook` |
 | `MAX_BOT_TOKEN` | Токен бота Max |
 | `MAX_WEBHOOK_SECRET` | Секрет подписки webhook |
-| `GIGACHAT_CREDENTIALS` | Ключ доступа GigaChat |
+| `GIGACHAT_CREDENTIALS` | API-ключ Cloud.ru Foundation Models для GigaChat 4 |
 | `POSTGRES_PASSWORD` | Пароль базы; пользователь и имя базы в Compose зафиксированы как `bot` |
 
 Живые секреты в чат, в документацию и в память задач не записываются.

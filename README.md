@@ -20,7 +20,7 @@
 
 ## Стек
 
-Python 3.12, FastAPI, PostgreSQL, Docker Compose, Caddy с сертификатами Let's Encrypt, языковая модель GigaChat. Секреты и ключи живут только в переменных окружения на сервере и в секретах GitHub, не в этом репозитории. Пример имён переменных — в `.env.example`.
+Python 3.12, FastAPI, PostgreSQL, Docker Compose, Caddy с сертификатами Let's Encrypt, языковая модель GigaChat 4 через Cloud.ru Foundation Models. Секреты и ключи живут только в переменных окружения на сервере и в секретах GitHub, не в этом репозитории. Пример имён переменных — в `.env.example`.
 
 ## Проверки и выкладка
 
