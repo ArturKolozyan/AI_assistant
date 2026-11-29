@@ -1,32 +1,108 @@
-# Deploy — ручная выкладка уже собранного образа на сервер.
-# Нужны секреты окружения GitHub (environment: production):
-# DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, GHCR_USER, GHCR_TOKEN.
+# Пуш в main: проверка, сборка образа в GHCR и выкладка на сервер.
+# Секреты репозитория: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY.
+# Токен реестра — GITHUB_TOKEN этого запуска, отдельные секреты GHCR не нужны.
 name: Deploy
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
-    inputs:
-      sha:
-        description: SHA коммита, образ которого уже собран в GHCR
-        required: true
-        type: string
 
 concurrency:
-  group: deploy-production
+  group: deploy-main
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy
+  verify:
+    name: Verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: production
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
         with:
-          ref: ${{ inputs.sha }}
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-verify.txt
+            verify/requirements.txt
+
+      - name: Install Python deps
+        run: python -m pip install --disable-pip-version-check -r backend/requirements-verify.txt -r verify/requirements.txt
+
+      - name: Install shellcheck 0.10.0
+        run: |
+          curl -sSL -o /tmp/shellcheck.txz https://github.com/koalaman/shellcheck/releases/download/v0.10.0/shellcheck-v0.10.0.linux.x86_64.tar.xz
+          tar -xJf /tmp/shellcheck.txz -C /tmp
+          cp /tmp/shellcheck-v0.10.0/shellcheck /usr/local/bin/shellcheck
+          chmod +x /usr/local/bin/shellcheck
+          shellcheck -V
+
+      - name: Install actionlint 1.7.12
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/actionlint.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tgz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tgz -C /usr/local/bin actionlint
+          chmod +x /usr/local/bin/actionlint
+          actionlint -version
+
+      - name: Verify
+        run: bash verify/run.sh
+
+  build:
+    name: Build
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DOCKER_BUILD_SUMMARY: false
+      DOCKER_BUILD_RECORD_UPLOAD: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Registry owner (lowercase)
+        run: echo "OWNER_LC=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push api
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/api.Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ env.OWNER_LC }}/ai-assistant-api:${{ github.sha }}
+            ghcr.io/${{ env.OWNER_LC }}/ai-assistant-api:main
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+  deploy:
+    name: Deploy
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Check required secrets
         env:
@@ -38,25 +114,25 @@ jobs:
           missing=0
           for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY; do
             if [[ -z "${!name}" ]]; then
-              echo "Не задан секрет $name в окружении production."
+              echo "Не задан секрет $name."
               missing=1
             fi
           done
           if [[ "$missing" -ne 0 ]]; then
-            echo "Сервер ещё не подключён. Задайте секреты выкладки и повторите запуск."
             exit 1
           fi
 
-      - name: Sync repository and deploy
+      - name: Deploy
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          GHCR_USER: ${{ secrets.GHCR_USER }}
-          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
-          SHA: ${{ inputs.sha }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rsync
           install -m 700 -d ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
@@ -64,5 +140,6 @@ jobs:
           OWNER_LC="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           rsync -az --delete --exclude .env --exclude .git \
             ./ "${DEPLOY_USER}@${DEPLOY_HOST}:/opt/ai-assistant/"
-          ssh -o BatchMode=yes "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "export GHCR_OWNER='${OWNER_LC}' GHCR_USER='${GHCR_USER}' GHCR_TOKEN='${GHCR_TOKEN}' APP_DIR=/opt/ai-assistant; bash /opt/ai-assistant/infra/deploy/deploy.sh '${SHA}'"
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+            "export GHCR_OWNER='${OWNER_LC}' GHCR_USER='${GHCR_USER}' GHCR_TOKEN='${GHCR_TOKEN}' APP_DIR=/opt/ai-assistant; bash /opt/ai-assistant/infra/deploy/deploy.sh '${GITHUB_SHA}'"

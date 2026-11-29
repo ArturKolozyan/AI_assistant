@@ -25,8 +25,6 @@ repo_files:
   - infra/caddy/Caddyfile
   - infra/deploy/deploy.sh
   - infra/deploy/bootstrap_vps.sh
-  - .github/workflows/verify.yml
-  - .github/workflows/build.yml
   - .github/workflows/deploy.yml
 
 forbidden_paths:

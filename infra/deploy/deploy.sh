@@ -30,8 +30,8 @@ set -a
 . "${ENV_FILE}"
 set +a
 
-if [[ -z "${DOMAIN:-}" || -z "${PUBLIC_BASE_URL:-}" ]]; then
-  echo "В .env должны быть заданы DOMAIN и PUBLIC_BASE_URL." >&2
+if [[ -z "${DOMAIN:-}" || -z "${POSTGRES_PASSWORD:-}" ]]; then
+  echo "В .env должны быть заданы DOMAIN и POSTGRES_PASSWORD." >&2
   exit 1
 fi
 

@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 
 def _client(monkeypatch: pytest.MonkeyPatch, secret: str = "") -> TestClient:
-    settings = Settings(webhook_path="/webhook", max_webhook_secret=secret)
+    settings = Settings(max_webhook_secret=secret)
     get_settings.cache_clear()
     monkeypatch.setattr("app.bootstrap.deps.get_settings", lambda: settings)
     monkeypatch.setattr("app.api.routes.webhook.get_settings", lambda: settings)
