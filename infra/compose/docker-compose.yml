@@ -4,10 +4,10 @@ services:
   api:
     image: ${API_IMAGE:-ai-assistant-api:local}
     build:
-      context: ../..
+      context: .
       dockerfile: infra/docker/api.Dockerfile
     env_file:
-      - path: ../../.env
+      - path: .env
         required: false
     environment:
       MAX_BOT_TOKEN: ${MAX_BOT_TOKEN:-}
@@ -52,7 +52,7 @@ services:
     environment:
       DOMAIN: ${DOMAIN}
     volumes:
-      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
