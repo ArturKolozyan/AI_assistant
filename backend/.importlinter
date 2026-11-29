@@ -1,0 +1,60 @@
+# Слои бэкенда. Источник правды — verify/spec.yaml, правило C-LAY-01.
+[importlinter]
+root_package = app
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = api → application → infrastructure → domain (только вниз)
+type = layers
+layers =
+    app.api
+    app.application
+    app.infrastructure
+    app.domain
+
+[importlinter:contract:api-no-infrastructure]
+name = api не импортирует infrastructure напрямую (только через application / bootstrap)
+type = forbidden
+source_modules = app.api
+forbidden_modules = app.infrastructure
+allow_indirect_imports = True
+
+[importlinter:contract:bootstrap-on-top]
+name = composition root (app.bootstrap) не импортируется из application, domain, infrastructure
+type = forbidden
+source_modules =
+    app.application
+    app.domain
+    app.infrastructure
+forbidden_modules = app.bootstrap
+allow_indirect_imports = False
+
+[importlinter:contract:bootstrap-no-handlers]
+name = bootstrap собирает зависимости, но не зависит от HTTP-обработчиков
+type = forbidden
+source_modules = app.bootstrap
+forbidden_modules = app.api.routes
+allow_indirect_imports = False
+
+[importlinter:contract:settings-access]
+name = application и domain не читают настройки напрямую
+type = forbidden
+source_modules =
+    app.application
+    app.domain
+forbidden_modules = app.infrastructure.config
+allow_indirect_imports = True
+
+[importlinter:contract:pure-domain]
+name = domain — чистый Python без фреймворков и SDK
+type = forbidden
+source_modules = app.domain
+forbidden_modules =
+    fastapi
+    starlette
+    pydantic
+    pydantic_settings
+    sqlalchemy
+    httpx
+    uvicorn
+allow_indirect_imports = False

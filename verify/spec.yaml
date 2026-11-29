@@ -1,0 +1,42 @@
+# Закон устройства репозитория. Меняется только с явного согласия владельца.
+python: "3.12"
+
+layers:
+  - app.api
+  - app.application
+  - app.infrastructure
+  - app.domain
+
+repo_files:
+  - AGENTS.md
+  - README.md
+  - .env.example
+  - docs/documentation.md
+  - docs/product.md
+  - docs/tech.md
+  - backend/app/main.py
+  - backend/app/bootstrap/deps.py
+  - backend/app/infrastructure/config/settings.py
+  - backend/.importlinter
+  - verify/run.sh
+  - verify/spec.yaml
+  - infra/docker/api.Dockerfile
+  - infra/compose/docker-compose.yml
+  - infra/caddy/Caddyfile
+  - infra/deploy/deploy.sh
+  - infra/deploy/bootstrap_vps.sh
+  - .github/workflows/verify.yml
+  - .github/workflows/build.yml
+  - .github/workflows/deploy.yml
+
+forbidden_paths:
+  - .env
+  - content
+
+rules:
+  META-01:
+    description: Обязательные файлы репозитория на месте.
+  SECRET-01:
+    description: Секреты и запрещённые пути не попадают в git.
+  C-LAY-01:
+    description: Слои бэкенда соблюдаются по import-linter.

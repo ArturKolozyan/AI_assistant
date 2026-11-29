@@ -1,0 +1,4 @@
+description: Домен не должен импортировать FastAPI. Живая проверка — import-linter на backend/.
+dirty_add:
+  backend/app/domain/forbidden_import.py: |
+    import fastapi
