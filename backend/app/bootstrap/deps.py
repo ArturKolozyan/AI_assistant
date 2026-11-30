@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from functools import lru_cache
 
-from app.application.chat import ChatDependencies, answer_user_message
+from app.application.chat import SERVICE_ERROR_REPLY, ChatDependencies, answer_user_message
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.dialog_store import DialogStore
 from app.infrastructure.gigachat_api import GigaChatClient
@@ -33,7 +33,7 @@ def setup_runtime() -> None:
     gigachat = GigaChatClient(settings.gigachat_credentials)
     _chat_deps = ChatDependencies(
         load_window=store.load,
-        save_window=store.save,
+        append_window=store.append,
         list_documents=lambda: documents,
         complete=gigachat.complete,
         send_text=max_client.send_text,
@@ -55,9 +55,6 @@ def process_incoming_text(chat_id: str, text: str) -> None:
     except Exception:
         logger.exception("failed to answer chat_id=%s", chat_id)
         try:
-            deps.send_text(
-                chat_id,
-                "Сейчас не получилось собрать ответ. Напиши, пожалуйста, ещё раз.",
-            )
+            deps.send_text(chat_id, SERVICE_ERROR_REPLY)
         except Exception:
             logger.exception("failed to send fallback chat_id=%s", chat_id)

@@ -23,3 +23,11 @@ def append_turn(messages: list[dict[str, str]], role: str, text: str) -> list[di
         else:
             updated[-1]["text"] = last[:1]
     return updated
+
+def append_turns(
+    messages: list[dict[str, str]], turns: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    updated = list(messages)
+    for item in turns:
+        updated = append_turn(updated, item.get("role", "user"), item.get("text", ""))
+    return updated

@@ -1,4 +1,4 @@
-from app.domain.dialog import MAX_WINDOW_CHARS, append_turn
+from app.domain.dialog import MAX_WINDOW_CHARS, append_turn, append_turns
 
 
 def test_append_keeps_order() -> None:
@@ -20,3 +20,16 @@ def test_window_evicts_oldest_when_over_limit() -> None:
 def test_blank_text_is_ignored() -> None:
     window = append_turn([], "user", "   ")
     assert window == []
+
+
+def test_append_turns_keeps_existing_messages() -> None:
+    window = append_turn([], "user", "первый")
+    window = append_turn(window, "assistant", "ответ")
+    updated = append_turns(
+        window,
+        [
+            {"role": "user", "text": "второй"},
+            {"role": "assistant", "text": "ещё ответ"},
+        ],
+    )
+    assert [item["text"] for item in updated] == ["первый", "ответ", "второй", "ещё ответ"]

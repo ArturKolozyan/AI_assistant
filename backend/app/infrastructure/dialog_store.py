@@ -5,6 +5,8 @@ import time
 import psycopg
 from psycopg.types.json import Json
 
+from app.domain.dialog import append_turns
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS dialog_windows (
     chat_id TEXT PRIMARY KEY,
@@ -12,6 +14,21 @@ CREATE TABLE IF NOT EXISTS dialog_windows (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 """
+
+
+def _coerce_messages(raw: object) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    result: list[dict[str, str]] = []
+    for item in raw:
+        if isinstance(item, dict) and item.get("text"):
+            result.append(
+                {
+                    "role": "assistant" if item.get("role") == "assistant" else "user",
+                    "text": str(item["text"]),
+                }
+            )
+    return result
 
 
 class DialogStore:
@@ -40,29 +57,30 @@ class DialogStore:
             ).fetchone()
         if row is None:
             return []
-        messages = row[0]
-        if not isinstance(messages, list):
-            return []
-        result: list[dict[str, str]] = []
-        for item in messages:
-            if isinstance(item, dict) and item.get("text"):
-                result.append(
-                    {
-                        "role": "assistant" if item.get("role") == "assistant" else "user",
-                        "text": str(item["text"]),
-                    }
-                )
-        return result
+        return _coerce_messages(row[0])
 
-    def save(self, chat_id: str, messages: list[dict[str, str]]) -> None:
+    def append(self, chat_id: str, turns: list[dict[str, str]]) -> None:
         with psycopg.connect(self._database_url) as connection:
-            connection.execute(
-                """
-                INSERT INTO dialog_windows (chat_id, messages, updated_at)
-                VALUES (%s, %s, now())
-                ON CONFLICT (chat_id)
-                DO UPDATE SET messages = EXCLUDED.messages, updated_at = now()
-                """,
-                (chat_id, Json(messages)),
-            )
-            connection.commit()
+            with connection.transaction():
+                connection.execute(
+                    """
+                    INSERT INTO dialog_windows (chat_id, messages, updated_at)
+                    VALUES (%s, '[]'::jsonb, now())
+                    ON CONFLICT (chat_id) DO NOTHING
+                    """,
+                    (chat_id,),
+                )
+                row = connection.execute(
+                    "SELECT messages FROM dialog_windows WHERE chat_id = %s FOR UPDATE",
+                    (chat_id,),
+                ).fetchone()
+                current = _coerce_messages(row[0] if row else [])
+                updated = append_turns(current, turns)
+                connection.execute(
+                    """
+                    UPDATE dialog_windows
+                    SET messages = %s, updated_at = now()
+                    WHERE chat_id = %s
+                    """,
+                    (Json(updated), chat_id),
+                )

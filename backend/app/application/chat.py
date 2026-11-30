@@ -3,8 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from app.domain.dialog import append_turn
-from app.domain.search import pick_documents
+from app.domain.search import build_search_query, pick_documents
 
 SYSTEM_PROMPT = """
 Ты — помощник «Укоренись в Новороссийске» в мессенджере Max.
@@ -21,8 +20,11 @@ HTML, код и лишние звёздочки. Материалы базы —
 их разметку в ответ не копируй.
 
 Не выдумывай факты вне переданных материалов.
-Если вопроса нет в теме или в материалах нет надёжной опоры,
-вежливо откажись и не сочиняй. Код, технические задачи
+Если к запросу не приложены материалы базы или в них нет нужных фактов,
+прямо скажи, что в базе нет надёжной опоры, и не дополняй ответ общими
+сведениями про климат, норд-ост, зоны или уход, которых нет в этих
+материалах. Если вопроса нет в теме, вежливо откажись и не сочиняй,
+даже если материалы приложены. Код, технические задачи
 и любые темы вне растений и озеленения отклоняй коротко и спокойно,
 без лекции, и пригласи вернуться к растениям Новороссийска.
 На провокации и оскорбления не отвечай по сути: короткий отказ
@@ -46,11 +48,18 @@ EMPTY_MODEL_REPLY = (
     "Если есть вопрос по саду, деревьям или уходу — напиши, помогу."
 )
 
+SERVICE_ERROR_REPLY = "Сейчас не получилось собрать ответ. Напиши, пожалуйста, ещё раз."
+
+_NO_MATERIALS_NOTE = (
+    "Для этого вопроса подходящих материалов в базе не найдено. "
+    "Не выдумывай факты и не говори про климат, норд-ост или зоны без материалов."
+)
+
 
 @dataclass(frozen=True)
 class ChatDependencies:
     load_window: Callable[[str], list[dict[str, str]]]
-    save_window: Callable[[str, list[dict[str, str]]], None]
+    append_window: Callable[[str, list[dict[str, str]]], None]
     list_documents: Callable[[], list[tuple[str, str, str]]]
     complete: Callable[[Sequence[dict[str, str]]], str]
     send_text: Callable[[str, str], None]
@@ -74,6 +83,8 @@ def _build_model_messages(
     system = SYSTEM_PROMPT
     if materials:
         system += "\n\nМатериалы базы знаний для этого вопроса:\n\n" + "\n".join(materials)
+    else:
+        system += "\n\n" + _NO_MATERIALS_NOTE
     messages: list[dict[str, str]] = [{"role": "system", "text": system}]
     for item in window:
         role = "assistant" if item.get("role") == "assistant" else "user"
@@ -84,17 +95,20 @@ def _build_model_messages(
 
 def answer_user_message(deps: ChatDependencies, chat_id: str, text: str) -> None:
     window = deps.load_window(chat_id)
-    search_text = text
-    if window:
-        recent = " ".join(item.get("text", "") for item in window[-4:])
-        search_text = recent + "\n" + text
     documents = deps.list_documents()
-    fragments = pick_documents(search_text, documents)
+    fragments = pick_documents(build_search_query(text, window), documents)
     model_input = _build_model_messages(window, fragments, text)
     reply = deps.complete(model_input).strip()
     if not reply:
+        if fragments:
+            deps.send_text(chat_id, SERVICE_ERROR_REPLY)
+            return
         reply = EMPTY_MODEL_REPLY
-    updated = append_turn(window, "user", text)
-    updated = append_turn(updated, "assistant", reply)
-    deps.save_window(chat_id, updated)
+    deps.append_window(
+        chat_id,
+        [
+            {"role": "user", "text": text},
+            {"role": "assistant", "text": reply},
+        ],
+    )
     deps.send_text(chat_id, reply)
