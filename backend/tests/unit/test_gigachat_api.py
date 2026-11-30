@@ -8,9 +8,7 @@ from app.infrastructure.gigachat_api import CHAT_URL, MODEL, GigaChatClient
 def test_complete_sends_bearer_request_to_cloud_ru() -> None:
     response = Mock()
     response.raise_for_status = Mock()
-    response.json.return_value = {
-        "choices": [{"message": {"content": "  Поливайте умеренно.  "}}]
-    }
+    response.json.return_value = {"choices": [{"message": {"content": "  Поливайте умеренно.  "}}]}
 
     with patch("app.infrastructure.gigachat_api.httpx.post", return_value=response) as post:
         reply = GigaChatClient("secret-key").complete(
@@ -60,3 +58,35 @@ def test_complete_raises_on_http_error() -> None:
     with patch("app.infrastructure.gigachat_api.httpx.post", return_value=response):
         with pytest.raises(httpx.HTTPStatusError):
             GigaChatClient("key").complete([{"role": "user", "text": "?"}])
+
+
+def _response(payload: dict) -> Mock:
+    response = Mock()
+    response.raise_for_status = Mock()
+    response.json.return_value = payload
+    return response
+
+
+def test_complete_retries_empty_content_then_returns_text() -> None:
+    empty = _response(
+        {
+            "choices": [{"finish_reason": "content_filter", "message": {"content": None}}],
+            "usage": {"prompt_tokens": 1, "total_tokens": 1},
+        }
+    )
+    ok = _response({"choices": [{"message": {"content": "[]"}}]})
+    with patch("app.infrastructure.gigachat_api.httpx.post", side_effect=[empty, ok]) as post:
+        reply = GigaChatClient("key").complete([{"role": "user", "text": "Как дела?"}])
+    assert reply == "[]"
+    assert post.call_count == 2
+
+
+def test_complete_returns_empty_after_retries() -> None:
+    empty = _response(
+        {"choices": [{"finish_reason": "content_filter", "message": {"content": None}}]}
+    )
+    with patch(
+        "app.infrastructure.gigachat_api.httpx.post", side_effect=[empty, empty, empty]
+    ) as post:
+        assert GigaChatClient("key").complete([{"role": "user", "text": "?"}]) == ""
+    assert post.call_count == 3

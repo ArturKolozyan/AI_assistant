@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -8,6 +9,8 @@ from app.domain.selection import (
     parse_document_ids,
     select_documents,
 )
+
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """
 Ты — помощник «Укоренись в Новороссийске» в мессенджере Max.
@@ -138,11 +141,13 @@ def answer_user_message(deps: ChatDependencies, chat_id: str, text: str) -> None
         known,
     )
     if selected is None:
+        logger.warning("selection result could not be parsed")
         deps.send_text(chat_id, SERVICE_ERROR_REPLY)
         return
     fragments = select_documents(documents, selected)
     reply = deps.complete(_build_model_messages(window, fragments, text)).strip()
     if not reply:
+        logger.warning("model answer was empty")
         deps.send_text(chat_id, SERVICE_ERROR_REPLY)
         return
     deps.append_window(

@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 CHAT_URL = "https://foundation-models.api.cloud.ru/v1/chat/completions"
 MODEL = "GigaChat/GigaChat-4-708B-A41"
+_EMPTY_RETRIES = 2
 
 
 class GigaChatClient:
@@ -32,32 +33,39 @@ class GigaChatClient:
             "top_p": 0.95,
             "provider": {"sort": "price"},
         }
-        response = httpx.post(
-            CHAT_URL,
-            headers={
-                "Authorization": f"Bearer {self._credentials}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-            timeout=90.0,
-            verify=tls_verify(),
-        )
-        response.raise_for_status()
-        data = response.json()
-        choices = data.get("choices") or []
-        if not choices:
-            logger.warning("GigaChat returned no choices")
-            return ""
-        choice = choices[0]
-        message = choice.get("message") or {}
-        content = message.get("content") or ""
-        text = str(content).strip()
-        if not text:
-            logger.warning(
-                "GigaChat returned empty content finish_reason=%s",
-                choice.get("finish_reason"),
+        attempts = 1 + _EMPTY_RETRIES
+        last_text = ""
+        for attempt in range(1, attempts + 1):
+            response = httpx.post(
+                CHAT_URL,
+                headers={
+                    "Authorization": f"Bearer {self._credentials}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+                timeout=90.0,
+                verify=tls_verify(),
             )
-        return text
+            response.raise_for_status()
+            data = response.json()
+            choices = data.get("choices") or []
+            if not choices:
+                logger.warning("GigaChat returned no choices attempt=%s", attempt)
+                last_text = ""
+            else:
+                choice = choices[0]
+                message = choice.get("message") or {}
+                content = message.get("content") or ""
+                last_text = str(content).strip()
+                if last_text:
+                    return last_text
+                logger.warning(
+                    "GigaChat returned empty content finish_reason=%s attempt=%s usage=%s",
+                    choice.get("finish_reason"),
+                    attempt,
+                    data.get("usage"),
+                )
+        return last_text
 
 
 def _role(role: str) -> str:
