@@ -3,7 +3,11 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from app.domain.search import build_search_query, pick_documents
+from app.domain.selection import (
+    build_catalog,
+    parse_document_ids,
+    select_documents,
+)
 
 SYSTEM_PROMPT = """
 Ты — помощник «Укоренись в Новороссийске» в мессенджере Max.
@@ -43,10 +47,20 @@ HTML, код и лишние звёздочки. Материалы базы —
 или не агроном.
 """.strip()
 
-EMPTY_MODEL_REPLY = (
-    "Я только про растения и озеленение Новороссийска. "
-    "Если есть вопрос по саду, деревьям или уходу — напиши, помогу."
-)
+SELECTION_PROMPT = """
+Ты выбираешь тексты базы знаний для помощника «Укоренись в Новороссийске».
+По смыслу нового сообщения реши, какие тексты из каталога нужны для ответа.
+Если сообщение — новый самостоятельный вопрос, выбирай только под него
+и не подмешивай предыдущую тему. Если это продолжение разговора
+(«а это правда?», «а как его поливать?»), учитывай предыдущие реплики.
+Если это приветствие, посторонняя тема или в каталоге нет подходящих
+текстов, верни пустой список.
+
+Верни только JSON-массив идентификаторов, без другого текста.
+Пример: ["plants/028-robinia-pseudoacacia.md","limits.md"]
+Или, если ничего не нужно: []
+Не больше 6 самых нужных текстов.
+""".strip()
 
 SERVICE_ERROR_REPLY = "Сейчас не получилось собрать ответ. Напиши, пожалуйста, ещё раз."
 
@@ -63,6 +77,37 @@ class ChatDependencies:
     list_documents: Callable[[], list[tuple[str, str, str]]]
     complete: Callable[[Sequence[dict[str, str]]], str]
     send_text: Callable[[str, str], None]
+
+
+def _format_window(window: list[dict[str, str]]) -> str:
+    if not window:
+        return "Предыдущих реплик нет."
+    lines: list[str] = []
+    for item in window:
+        who = "Помощник" if item.get("role") == "assistant" else "Пользователь"
+        lines.append(f"{who}: {item.get('text', '')}")
+    return "\n".join(lines)
+
+
+def _build_selection_messages(
+    window: list[dict[str, str]],
+    documents: list[tuple[str, str, str]],
+    question: str,
+) -> list[dict[str, str]]:
+    catalog = build_catalog(documents)
+    if not catalog:
+        catalog = "Каталог пуст."
+    user = (
+        "Каталог текстов базы:\n"
+        f"{catalog}\n\n"
+        "Предыдущие реплики:\n"
+        f"{_format_window(window)}\n\n"
+        f"Новое сообщение: {question}"
+    )
+    return [
+        {"role": "system", "text": SELECTION_PROMPT},
+        {"role": "user", "text": user},
+    ]
 
 
 def _build_model_messages(
@@ -96,14 +141,19 @@ def _build_model_messages(
 def answer_user_message(deps: ChatDependencies, chat_id: str, text: str) -> None:
     window = deps.load_window(chat_id)
     documents = deps.list_documents()
-    fragments = pick_documents(build_search_query(text, window), documents)
-    model_input = _build_model_messages(window, fragments, text)
-    reply = deps.complete(model_input).strip()
+    known = {path for path, _title, _body in documents}
+    selected = parse_document_ids(
+        deps.complete(_build_selection_messages(window, documents, text)),
+        known,
+    )
+    if selected is None:
+        deps.send_text(chat_id, SERVICE_ERROR_REPLY)
+        return
+    fragments = select_documents(documents, selected)
+    reply = deps.complete(_build_model_messages(window, fragments, text)).strip()
     if not reply:
-        if fragments:
-            deps.send_text(chat_id, SERVICE_ERROR_REPLY)
-            return
-        reply = EMPTY_MODEL_REPLY
+        deps.send_text(chat_id, SERVICE_ERROR_REPLY)
+        return
     deps.append_window(
         chat_id,
         [

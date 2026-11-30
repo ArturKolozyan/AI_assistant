@@ -1,5 +1,4 @@
 from app.application.chat import (
-    EMPTY_MODEL_REPLY,
     SERVICE_ERROR_REPLY,
     ChatDependencies,
     answer_user_message,
@@ -32,16 +31,24 @@ def _deps(
     )
 
 
-def test_sends_model_reply_and_stores_window() -> None:
+def test_selects_documents_then_sends_model_reply() -> None:
     saved: dict[str, list[dict[str, str]]] = {}
     sent: list[tuple[str, str]] = []
     docs = [
         ("plants/laurus.md", "Лавр благородный", "Полив умеренный, не заливать."),
+        ("plants/oak.md", "Дуб", "Крупное дерево для двора."),
     ]
+    calls: list[list[dict[str, str]]] = []
 
     def complete(messages: list[dict[str, str]]) -> str:
-        assert messages[0]["role"] == "system"
+        calls.append(list(messages))
+        if len(calls) == 1:
+            assert messages[0]["text"].startswith("Ты выбираешь тексты")
+            assert "plants/laurus.md" in messages[1]["text"]
+            assert "Как поливать лавр дома?" in messages[1]["text"]
+            return '["plants/laurus.md"]'
         assert "Лавр" in messages[0]["text"]
+        assert "Дуб" not in messages[0]["text"]
         assert messages[-1]["text"] == "Как поливать лавр дома?"
         return "Поливайте умеренно, без застоя воды."
 
@@ -50,20 +57,26 @@ def test_sends_model_reply_and_stores_window() -> None:
         "42",
         "Как поливать лавр дома?",
     )
+    assert len(calls) == 2
     assert sent == [("42", "Поливайте умеренно, без застоя воды.")]
     assert saved["42"][0]["role"] == "user"
     assert saved["42"][1]["role"] == "assistant"
 
 
-def test_follow_up_includes_previous_turns() -> None:
+def test_follow_up_includes_previous_turns_in_both_requests() -> None:
     window = [
         {"role": "user", "text": "Расскажи про лавр."},
         {"role": "assistant", "text": "Лавр хорошо растёт в кадке."},
     ]
-    seen: list[list[dict[str, str]]] = []
+    calls: list[list[dict[str, str]]] = []
 
     def complete(messages: list[dict[str, str]]) -> str:
-        seen.append(list(messages))
+        calls.append(list(messages))
+        if len(calls) == 1:
+            blob = messages[1]["text"]
+            assert "Расскажи про лавр." in blob
+            assert "а это правда?" in blob
+            return "[]"
         return "Да, это так."
 
     answer_user_message(
@@ -71,57 +84,66 @@ def test_follow_up_includes_previous_turns() -> None:
         "7",
         "а это правда?",
     )
-    roles_and_texts = [(item["role"], item["text"]) for item in seen[0]]
+    roles_and_texts = [(item["role"], item["text"]) for item in calls[1]]
     assert ("user", "Расскажи про лавр.") in roles_and_texts
     assert ("user", "а это правда?") == roles_and_texts[-1]
 
 
-def test_empty_model_reply_sends_topic_refusal() -> None:
+def test_unreadable_selection_is_service_error() -> None:
     saved: dict[str, list[dict[str, str]]] = {}
     sent: list[tuple[str, str]] = []
+    calls = 0
+
+    def complete(messages: list[dict[str, str]]) -> str:
+        nonlocal calls
+        calls += 1
+        return "не смог выбрать"
+
     answer_user_message(
-        _deps(
-            saved=saved,
-            sent=sent,
-            docs=[],
-            complete=lambda messages: "  ",
-        ),
+        _deps(saved=saved, sent=sent, docs=[], complete=complete),
         "1",
         "Напиши функцию на Python",
     )
-    assert sent == [("1", EMPTY_MODEL_REPLY)]
-    assert saved["1"][0]["text"] == "Напиши функцию на Python"
-    assert saved["1"][1]["text"] == EMPTY_MODEL_REPLY
+    assert calls == 1
+    assert sent == [("1", SERVICE_ERROR_REPLY)]
+    assert "1" not in saved
 
 
-def test_empty_model_reply_without_materials_notes_gap() -> None:
+def test_empty_selection_notes_gap_and_saves_reply() -> None:
+    saved: dict[str, list[dict[str, str]]] = {}
+    sent: list[tuple[str, str]] = []
     seen: list[str] = []
 
     def complete(messages: list[dict[str, str]]) -> str:
         seen.append(messages[0]["text"])
-        return "В базе нет карточки кактуса."
+        if len(seen) == 1:
+            return "[]"
+        return "В базе нет надёжной опоры про кактус."
 
     answer_user_message(
-        _deps(saved={}, sent=[], docs=[], complete=complete),
+        _deps(saved=saved, sent=sent, docs=[], complete=complete),
         "3",
         "Я хочу кактус",
     )
-    assert "материалов в базе не найдено" in seen[0]
+    assert "материалов в базе не найдено" in seen[1]
+    assert sent == [("3", "В базе нет надёжной опоры про кактус.")]
+    assert saved["3"][1]["text"] == "В базе нет надёжной опоры про кактус."
 
 
-def test_empty_model_on_found_materials_is_service_error() -> None:
+def test_empty_answer_is_service_error() -> None:
     saved: dict[str, list[dict[str, str]]] = {}
     sent: list[tuple[str, str]] = []
     docs = [
         ("plants/laurus.md", "Лавр благородный", "Полив умеренный, не заливать."),
     ]
+
+    def complete(messages: list[dict[str, str]]) -> str:
+        if messages[0]["text"].startswith("Ты выбираешь тексты"):
+            return '["plants/laurus.md"]'
+        return "  "
+
     answer_user_message(
-        _deps(
-            saved=saved,
-            sent=sent,
-            docs=docs,
-            complete=lambda messages: "  ",
-        ),
+        _deps(saved=saved, sent=sent, docs=docs, complete=complete),
         "2",
         "Как поливать лавр дома?",
     )
@@ -129,7 +151,7 @@ def test_empty_model_on_found_materials_is_service_error() -> None:
     assert "2" not in saved
 
 
-def test_standalone_question_does_not_attach_previous_plant() -> None:
+def test_standalone_question_uses_only_selected_documents() -> None:
     window = [
         {"role": "user", "text": "Я хочу кактус"},
         {"role": "assistant", "text": "В базе нет карточки кактуса."},
@@ -142,6 +164,10 @@ def test_standalone_question_does_not_attach_previous_plant() -> None:
 
     def complete(messages: list[dict[str, str]]) -> str:
         seen.append(messages[0]["text"])
+        if len(seen) == 1:
+            assert "Я хочу вырастить дерево" in messages[1]["text"]
+            assert "Я хочу кактус" in messages[1]["text"]
+            return '["plants/oak.md"]'
         return "Можно начать с дерева, которому подходят условия города."
 
     answer_user_message(
@@ -149,5 +175,5 @@ def test_standalone_question_does_not_attach_previous_plant() -> None:
         "8",
         "Я хочу вырастить дерево",
     )
-    assert "Дуб" in seen[0]
-    assert "Кактус" not in seen[0]
+    assert "Дуб" in seen[1]
+    assert "Кактус" not in seen[1]
