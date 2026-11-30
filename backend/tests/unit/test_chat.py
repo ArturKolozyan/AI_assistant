@@ -27,7 +27,8 @@ def _deps(
         append_window=append,
         list_documents=lambda: docs,
         complete=complete,
-        send_text=lambda chat_id, text: sent.append((chat_id, text)),
+        send_text=lambda chat_id, text, buttons=None: sent.append((chat_id, text)),
+        send_action=lambda chat_id, action: None,
     )
 
 
@@ -178,3 +179,82 @@ def test_standalone_question_uses_only_selected_documents() -> None:
     )
     assert "Дуб" in seen[1]
     assert "Кактус" not in seen[1]
+
+
+def test_followup_block_is_stripped_and_sent_as_buttons() -> None:
+    saved: dict[str, list[dict[str, str]]] = {}
+    sent: list[tuple[str, str]] = []
+    buttons_sent: list[list[str] | None] = []
+
+    def send_text(chat_id: str, text: str, buttons: list[str] | None = None) -> None:
+        sent.append((chat_id, text))
+        buttons_sent.append(buttons)
+
+    def complete(messages: list[dict[str, str]]) -> str:
+        if messages[0]["text"].startswith("Ты выбираешь тексты"):
+            return "[]"
+        return (
+            "Нормально, спасибо! Если хотите, подскажу, что посадить во дворе.\n"
+            "%%вопросы%%\n"
+            "Что посадить во дворе в Новороссийске?\n"
+            "Какие деревья хорошо переносят засуху?\n"
+            "Что можно вырастить дома?"
+        )
+
+    from app.application.chat import ChatDependencies
+    from app.domain.dialog import append_turns
+
+    def load(chat_id: str) -> list[dict[str, str]]:
+        return list(saved.get(chat_id, []))
+
+    def append(chat_id: str, turns: list[dict[str, str]]) -> None:
+        saved[chat_id] = append_turns(list(saved.get(chat_id, [])), turns)
+
+    answer_user_message(
+        ChatDependencies(
+            load_window=load,
+            append_window=append,
+            list_documents=lambda: [],
+            complete=complete,
+            send_text=send_text,
+            send_action=lambda chat_id, action: None,
+        ),
+        "5",
+        "Как дела?",
+    )
+    assert sent == [("5", "Нормально, спасибо! Если хотите, подскажу, что посадить во дворе.")]
+    assert buttons_sent == [
+        [
+            "Что посадить во дворе в Новороссийске?",
+            "Какие деревья хорошо переносят засуху?",
+            "Что можно вырастить дома?",
+        ]
+    ]
+    assert "%%вопросы%%" not in saved["5"][1]["text"]
+
+
+def test_service_error_has_no_buttons() -> None:
+    buttons_sent: list[list[str] | None] = []
+    sent: list[tuple[str, str]] = []
+
+    def send_text(chat_id: str, text: str, buttons: list[str] | None = None) -> None:
+        sent.append((chat_id, text))
+        buttons_sent.append(buttons)
+
+    def complete(messages: list[dict[str, str]]) -> str:
+        return "не смог выбрать"
+
+    answer_user_message(
+        ChatDependencies(
+            load_window=lambda chat_id: [],
+            append_window=lambda chat_id, turns: None,
+            list_documents=lambda: [],
+            complete=complete,
+            send_text=send_text,
+            send_action=lambda chat_id, action: None,
+        ),
+        "1",
+        "Напиши функцию на Python",
+    )
+    assert sent == [("1", SERVICE_ERROR_REPLY)]
+    assert buttons_sent == [None]

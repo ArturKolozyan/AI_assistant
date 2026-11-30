@@ -37,6 +37,7 @@ def setup_runtime() -> None:
         list_documents=lambda: documents,
         complete=gigachat.complete,
         send_text=max_client.send_text,
+        send_action=max_client.send_action,
     )
 
 
@@ -51,6 +52,8 @@ def process_incoming_text(chat_id: str, text: str) -> None:
         logger.warning("chat runtime is not ready, skip message")
         return
     try:
+        deps.send_action(chat_id, "mark_seen")
+        deps.send_action(chat_id, "typing_on")
         answer_user_message(deps, chat_id, text)
     except Exception:
         logger.exception("failed to answer chat_id=%s", chat_id)
