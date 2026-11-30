@@ -43,7 +43,7 @@ def _post_message(token: str, chat_id: str, text: str) -> None:
         f"{API_BASE}/messages",
         params=params,
         headers={"Authorization": token, "Content-Type": "application/json"},
-        json={"text": text},
+        json={"text": text, "format": "markdown"},
         timeout=20.0,
         verify=tls_verify(),
     )
