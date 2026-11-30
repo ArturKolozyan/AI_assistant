@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 
 import httpx
 
 from app.infrastructure.tls import tls_verify
+
+logger = logging.getLogger(__name__)
 
 CHAT_URL = "https://foundation-models.api.cloud.ru/v1/chat/completions"
 MODEL = "GigaChat/GigaChat-4-708B-A41"
@@ -43,10 +46,18 @@ class GigaChatClient:
         data = response.json()
         choices = data.get("choices") or []
         if not choices:
+            logger.warning("GigaChat returned no choices")
             return ""
-        message = choices[0].get("message") or {}
+        choice = choices[0]
+        message = choice.get("message") or {}
         content = message.get("content") or ""
-        return str(content).strip()
+        text = str(content).strip()
+        if not text:
+            logger.warning(
+                "GigaChat returned empty content finish_reason=%s",
+                choice.get("finish_reason"),
+            )
+        return text
 
 
 def _role(role: str) -> str:

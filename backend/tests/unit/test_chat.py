@@ -44,8 +44,8 @@ def test_selects_documents_then_sends_model_reply() -> None:
         calls.append(list(messages))
         if len(calls) == 1:
             assert messages[0]["text"].startswith("Ты выбираешь тексты")
-            assert "plants/laurus.md" in messages[1]["text"]
-            assert "Как поливать лавр дома?" in messages[1]["text"]
+            assert "plants/laurus.md" in messages[0]["text"]
+            assert "Как поливать лавр дома?" in messages[-1]["text"]
             return '["plants/laurus.md"]'
         assert "Лавр" in messages[0]["text"]
         assert "Дуб" not in messages[0]["text"]
@@ -73,9 +73,9 @@ def test_follow_up_includes_previous_turns_in_both_requests() -> None:
     def complete(messages: list[dict[str, str]]) -> str:
         calls.append(list(messages))
         if len(calls) == 1:
-            blob = messages[1]["text"]
-            assert "Расскажи про лавр." in blob
-            assert "а это правда?" in blob
+            roles_and_texts = [(item["role"], item["text"]) for item in messages]
+            assert ("user", "Расскажи про лавр.") in roles_and_texts
+            assert "а это правда?" in messages[-1]["text"]
             return "[]"
         return "Да, это так."
 
@@ -165,8 +165,9 @@ def test_standalone_question_uses_only_selected_documents() -> None:
     def complete(messages: list[dict[str, str]]) -> str:
         seen.append(messages[0]["text"])
         if len(seen) == 1:
-            assert "Я хочу вырастить дерево" in messages[1]["text"]
-            assert "Я хочу кактус" in messages[1]["text"]
+            roles_and_texts = [(item["role"], item["text"]) for item in messages]
+            assert ("user", "Я хочу кактус") in roles_and_texts
+            assert "Я хочу вырастить дерево" in messages[-1]["text"]
             return '["plants/oak.md"]'
         return "Можно начать с дерева, которому подходят условия города."
 

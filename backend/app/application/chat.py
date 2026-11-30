@@ -79,16 +79,6 @@ class ChatDependencies:
     send_text: Callable[[str, str], None]
 
 
-def _format_window(window: list[dict[str, str]]) -> str:
-    if not window:
-        return "Предыдущих реплик нет."
-    lines: list[str] = []
-    for item in window:
-        who = "Помощник" if item.get("role") == "assistant" else "Пользователь"
-        lines.append(f"{who}: {item.get('text', '')}")
-    return "\n".join(lines)
-
-
 def _build_selection_messages(
     window: list[dict[str, str]],
     documents: list[tuple[str, str, str]],
@@ -97,17 +87,18 @@ def _build_selection_messages(
     catalog = build_catalog(documents)
     if not catalog:
         catalog = "Каталог пуст."
-    user = (
-        "Каталог текстов базы:\n"
-        f"{catalog}\n\n"
-        "Предыдущие реплики:\n"
-        f"{_format_window(window)}\n\n"
-        f"Новое сообщение: {question}"
+    system = SELECTION_PROMPT + "\n\nКаталог текстов базы:\n" + catalog
+    messages: list[dict[str, str]] = [{"role": "system", "text": system}]
+    for item in window:
+        role = "assistant" if item.get("role") == "assistant" else "user"
+        messages.append({"role": role, "text": item.get("text", "")})
+    messages.append(
+        {
+            "role": "user",
+            "text": (f"Новое сообщение: {question}\nВерни только JSON-массив идентификаторов."),
+        }
     )
-    return [
-        {"role": "system", "text": SELECTION_PROMPT},
-        {"role": "user", "text": user},
-    ]
+    return messages
 
 
 def _build_model_messages(
