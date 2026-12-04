@@ -22,6 +22,7 @@ def create_app() -> FastAPI:
         redoc_url=None,
         openapi_url=None,
         lifespan=lifespan,
+        telemetry={"tracing": False, "metrics": False, "logs": False},
     )
     application.include_router(health.router)
     application.add_api_route("/webhook", handle_webhook, methods=["POST"])
