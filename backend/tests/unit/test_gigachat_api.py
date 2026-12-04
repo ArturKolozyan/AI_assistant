@@ -29,7 +29,7 @@ def test_complete_sends_bearer_request_to_cloud_ru() -> None:
         {"role": "system", "content": "Правила"},
         {"role": "user", "content": "Как поливать лавр?"},
     ]
-    assert payload["max_tokens"] == 2500
+    assert payload["max_tokens"] == 800
     assert payload["temperature"] == 0.5
     assert payload["presence_penalty"] == 0
     assert payload["top_p"] == 0.95
@@ -75,7 +75,10 @@ def test_complete_retries_empty_content_then_returns_text() -> None:
         }
     )
     ok = _response({"choices": [{"message": {"content": "[]"}}]})
-    with patch("app.infrastructure.gigachat_api.httpx.post", side_effect=[empty, ok]) as post:
+    with (
+        patch("app.infrastructure.gigachat_api.httpx.post", side_effect=[empty, ok]) as post,
+        patch("app.infrastructure.gigachat_api.time.sleep"),
+    ):
         reply = GigaChatClient("key").complete([{"role": "user", "text": "Как дела?"}])
     assert reply == "[]"
     assert post.call_count == 2
@@ -85,8 +88,55 @@ def test_complete_returns_empty_after_retries() -> None:
     empty = _response(
         {"choices": [{"finish_reason": "content_filter", "message": {"content": None}}]}
     )
-    with patch(
-        "app.infrastructure.gigachat_api.httpx.post", side_effect=[empty, empty, empty]
-    ) as post:
+    with (
+        patch(
+            "app.infrastructure.gigachat_api.httpx.post",
+            side_effect=[empty, empty, empty],
+        ) as post,
+        patch("app.infrastructure.gigachat_api.time.sleep"),
+    ):
         assert GigaChatClient("key").complete([{"role": "user", "text": "?"}]) == ""
+    assert post.call_count == 3
+
+
+def test_complete_retries_connection_reset_then_returns_text() -> None:
+    ok = _response({"choices": [{"message": {"content": "Полейте утром."}}]})
+    with (
+        patch(
+            "app.infrastructure.gigachat_api.httpx.post",
+            side_effect=[httpx.ConnectError("Connection reset by peer"), ok],
+        ) as post,
+        patch("app.infrastructure.gigachat_api.time.sleep") as slept,
+    ):
+        reply = GigaChatClient("key").complete([{"role": "user", "text": "Как поливать?"}])
+    assert reply == "Полейте утром."
+    assert post.call_count == 2
+    slept.assert_called_once()
+
+
+def test_complete_retries_temporary_http_then_returns_text() -> None:
+    busy = Mock()
+    busy.status_code = 503
+    busy.raise_for_status = Mock()
+    ok = _response({"choices": [{"message": {"content": "Кратко."}}]})
+    with (
+        patch(
+            "app.infrastructure.gigachat_api.httpx.post",
+            side_effect=[busy, ok],
+        ) as post,
+        patch("app.infrastructure.gigachat_api.time.sleep"),
+    ):
+        reply = GigaChatClient("key").complete([{"role": "user", "text": "?"}])
+    assert reply == "Кратко."
+    assert post.call_count == 2
+
+
+def test_complete_raises_after_transport_retries() -> None:
+    error = httpx.ConnectError("Connection reset by peer")
+    with (
+        patch("app.infrastructure.gigachat_api.httpx.post", side_effect=error) as post,
+        patch("app.infrastructure.gigachat_api.time.sleep"),
+    ):
+        with pytest.raises(httpx.ConnectError):
+            GigaChatClient("key").complete([{"role": "user", "text": "?"}])
     assert post.call_count == 3

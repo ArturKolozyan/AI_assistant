@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Sequence
 
 import httpx
@@ -12,6 +13,12 @@ logger = logging.getLogger(__name__)
 CHAT_URL = "https://foundation-models.api.cloud.ru/v1/chat/completions"
 MODEL = "GigaChat/GigaChat-4-708B-A41"
 _EMPTY_RETRIES = 2
+_RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+_RETRYABLE_ERRORS = (
+    httpx.ConnectError,
+    httpx.TimeoutException,
+    httpx.RemoteProtocolError,
+)
 
 
 class GigaChatClient:
@@ -27,7 +34,7 @@ class GigaChatClient:
                 {"role": _role(item.get("role", "user")), "content": item.get("text", "")}
                 for item in messages
             ],
-            "max_tokens": 2500,
+            "max_tokens": 800,
             "temperature": 0.5,
             "presence_penalty": 0,
             "top_p": 0.95,
@@ -36,16 +43,33 @@ class GigaChatClient:
         attempts = 1 + _EMPTY_RETRIES
         last_text = ""
         for attempt in range(1, attempts + 1):
-            response = httpx.post(
-                CHAT_URL,
-                headers={
-                    "Authorization": f"Bearer {self._credentials}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-                timeout=90.0,
-                verify=tls_verify(),
-            )
+            try:
+                response = httpx.post(
+                    CHAT_URL,
+                    headers={
+                        "Authorization": f"Bearer {self._credentials}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                    timeout=90.0,
+                    verify=tls_verify(),
+                )
+            except _RETRYABLE_ERRORS:
+                logger.warning("GigaChat transport error attempt=%s", attempt, exc_info=True)
+                if attempt == attempts:
+                    raise
+                time.sleep(0.5 * attempt)
+                continue
+            if response.status_code in _RETRYABLE_STATUS:
+                logger.warning(
+                    "GigaChat HTTP %s attempt=%s",
+                    response.status_code,
+                    attempt,
+                )
+                if attempt == attempts:
+                    response.raise_for_status()
+                time.sleep(0.5 * attempt)
+                continue
             response.raise_for_status()
             data = response.json()
             choices = data.get("choices") or []
@@ -65,6 +89,8 @@ class GigaChatClient:
                     attempt,
                     data.get("usage"),
                 )
+            if attempt < attempts:
+                time.sleep(0.5 * attempt)
         return last_text
 
 
