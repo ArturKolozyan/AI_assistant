@@ -29,7 +29,7 @@ def test_complete_sends_bearer_request_to_cloud_ru() -> None:
         {"role": "system", "content": "Правила"},
         {"role": "user", "content": "Как поливать лавр?"},
     ]
-    assert payload["max_tokens"] == 800
+    assert payload["max_tokens"] == 500
     assert payload["temperature"] == 0.5
     assert payload["presence_penalty"] == 0
     assert payload["top_p"] == 0.95

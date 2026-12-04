@@ -9,6 +9,7 @@ from app.infrastructure.dialog_store import DialogStore
 from app.infrastructure.gigachat_api import GigaChatClient
 from app.infrastructure.knowledge import knowledge_base_path, load_documents
 from app.infrastructure.max_api import MaxClient
+from app.infrastructure.retrieval import FastembedEmbedder, HybridRetriever
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +30,13 @@ def setup_runtime() -> None:
     store = DialogStore(settings.database_url)
     store.initialize()
     documents = load_documents(knowledge_base_path())
+    retriever = HybridRetriever(documents, FastembedEmbedder())
     max_client = MaxClient(settings.max_bot_token)
     gigachat = GigaChatClient(settings.gigachat_credentials)
     _chat_deps = ChatDependencies(
         load_window=store.load,
         append_window=store.append,
-        list_documents=lambda: documents,
+        search_documents=retriever.search,
         complete=gigachat.complete,
         send_text=max_client.send_text,
         send_action=max_client.send_action,

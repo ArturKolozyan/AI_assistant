@@ -34,7 +34,7 @@ class GigaChatClient:
                 {"role": _role(item.get("role", "user")), "content": item.get("text", "")}
                 for item in messages
             ],
-            "max_tokens": 800,
+            "max_tokens": 500,
             "temperature": 0.5,
             "presence_penalty": 0,
             "top_p": 0.95,

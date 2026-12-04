@@ -6,11 +6,6 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from app.domain.followups import split_followups
-from app.domain.selection import (
-    build_catalog,
-    parse_document_ids,
-    select_documents,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -19,12 +14,24 @@ SYSTEM_PROMPT = """
 Ты помогаешь с растениями и озеленением Новороссийска:
 дома, во дворе, на улице и в других местах города.
 Отвечай по-русски, коротко и ясно, как живой человек в мессенджере.
+Пиши просто, чтобы было понятно школьнику, родителю и учителю,
+без лекции и без сюсюканья.
 
-Отвечай коротко, как в живом мессенджере. На простой вопрос хватит
-двух-пяти предложений. Не пересказывай карточку целиком и не делай
-длинный список, если достаточно короткого ответа. Сначала полезная
-суть, в конце самого текста обязательно один живой вопрос, который
-продолжает разговор. Пиши короткими абзацами или коротким списком
+Ответ короткий, как в живом мессенджере, а не статья и не рассказ.
+На обычный вопрос по теме хватит трёх-пяти коротких предложений,
+максимум двух коротких абзацев. Не пиши длинный текст.
+
+На обычный вопрос по теме ответ строится так: одно короткое
+вступление по делу, затем нужные факты, в конце короткий вывод
+и один живой вопрос, который продолжает разговор. Всё это
+умещается в короткое сообщение, без отдельных длинных блоков.
+Не пересказывай карточку целиком и не делай длинный список,
+если достаточно короткого ответа.
+
+Если это приветствие, отказ от посторонней темы или сообщение,
+что в базе нет опоры, пиши совсем коротко, без вступления и вывода.
+
+Пиши короткими абзацами или коротким списком
 и поставь один-три уместных смайлика прямо в текст.
 Важное выделяй лёгким markdown: **жирный** и списки. Не используй
 заголовки с #, HTML, код и лишние звёздочки. Материалы базы — только
@@ -78,21 +85,6 @@ SYSTEM_PROMPT = """
 текст ответа его не дублируй.
 """.strip()
 
-SELECTION_PROMPT = """
-Ты выбираешь тексты базы знаний для помощника «Укоренись в Новороссийске».
-По смыслу нового сообщения реши, какие тексты из каталога нужны для ответа.
-Если сообщение — новый самостоятельный вопрос, выбирай только под него
-и не подмешивай предыдущую тему. Если это продолжение разговора
-(«а это правда?», «а как его поливать?»), учитывай предыдущие реплики.
-Если это приветствие, посторонняя тема или в каталоге нет подходящих
-текстов, верни пустой список.
-
-Верни только JSON-массив идентификаторов, без другого текста.
-Пример: ["plants/028-robinia-pseudoacacia.md","limits.md"]
-Или, если ничего не нужно: []
-Не больше 6 самых нужных текстов.
-""".strip()
-
 SERVICE_ERROR_REPLY = "Сейчас не получилось собрать ответ. Напиши, пожалуйста, ещё раз."
 
 _NO_MATERIALS_NOTE = (
@@ -120,32 +112,10 @@ class SendAction(Protocol):
 class ChatDependencies:
     load_window: Callable[[str], list[dict[str, str]]]
     append_window: Callable[[str, list[dict[str, str]]], None]
-    list_documents: Callable[[], list[tuple[str, str, str]]]
+    search_documents: Callable[[str, list[dict[str, str]]], list[tuple[str, str]]]
     complete: Callable[[Sequence[dict[str, str]]], str]
     send_text: SendText
     send_action: SendAction
-
-
-def _build_selection_messages(
-    window: list[dict[str, str]],
-    documents: list[tuple[str, str, str]],
-    question: str,
-) -> list[dict[str, str]]:
-    catalog = build_catalog(documents)
-    if not catalog:
-        catalog = "Каталог пуст."
-    system = SELECTION_PROMPT + "\n\nКаталог текстов базы:\n" + catalog
-    messages: list[dict[str, str]] = [{"role": "system", "text": system}]
-    for item in window:
-        role = "assistant" if item.get("role") == "assistant" else "user"
-        messages.append({"role": role, "text": item.get("text", "")})
-    messages.append(
-        {
-            "role": "user",
-            "text": (f"Новое сообщение: {question}\nВерни только JSON-массив идентификаторов."),
-        }
-    )
-    return messages
 
 
 def _build_model_messages(
@@ -154,7 +124,7 @@ def _build_model_messages(
     question: str,
 ) -> list[dict[str, str]]:
     materials = []
-    remaining = 12000
+    remaining = 40000
     for title, body in fragments:
         chunk = f"## {title}\n{body.strip()}\n"
         if len(chunk) > remaining:
@@ -178,18 +148,7 @@ def _build_model_messages(
 
 def answer_user_message(deps: ChatDependencies, chat_id: str, text: str) -> None:
     window = deps.load_window(chat_id)
-    documents = deps.list_documents()
-    known = {path for path, _title, _body in documents}
-    deps.send_action(chat_id, "typing_on")
-    selected = parse_document_ids(
-        deps.complete(_build_selection_messages(window, documents, text)),
-        known,
-    )
-    if selected is None:
-        logger.warning("selection result could not be parsed")
-        deps.send_text(chat_id, SERVICE_ERROR_REPLY)
-        return
-    fragments = select_documents(documents, selected)
+    fragments = deps.search_documents(text, window)
     deps.send_action(chat_id, "typing_on")
     raw = deps.complete(_build_model_messages(window, fragments, text)).strip()
     reply, buttons = split_followups(raw)
