@@ -189,7 +189,7 @@ class HybridRetriever:
                 for extra in plants[len(fragments) :]:
                     stub = (
                         f"## {extra.title}\n"
-                        "(есть в базе; места в материалах не хватило)"
+                        "(вид известен; в эту справку подробности не вошли)"
                     )
                     fragments.append((extra.title, stub))
                 break

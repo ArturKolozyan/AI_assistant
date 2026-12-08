@@ -97,7 +97,7 @@ def test_empty_search_notes_gap_and_saves_reply() -> None:
 
     def complete(messages: list[dict[str, str]]) -> str:
         seen.append(messages[0]["text"])
-        return "В базе нет надёжной опоры про кактус."
+        return "По кактусу точно не скажу."
 
     answer_user_message(
         _deps(saved=saved, sent=sent, complete=complete),
@@ -105,9 +105,9 @@ def test_empty_search_notes_gap_and_saves_reply() -> None:
         "Я хочу кактус",
     )
     assert len(seen) == 1
-    assert "материалов в базе не найдено" in seen[0]
-    assert sent == [("3", "В базе нет надёжной опоры про кактус.")]
-    assert saved["3"][1]["text"] == "В базе нет надёжной опоры про кактус."
+    assert "справки нет" in seen[0]
+    assert sent == [("3", "По кактусу точно не скажу.")]
+    assert saved["3"][1]["text"] == "По кактусу точно не скажу."
 
 
 def test_empty_answer_is_service_error() -> None:
@@ -132,7 +132,7 @@ def test_empty_answer_is_service_error() -> None:
 def test_standalone_question_uses_only_found_documents() -> None:
     window = [
         {"role": "user", "text": "Я хочу кактус"},
-        {"role": "assistant", "text": "В базе нет карточки кактуса."},
+        {"role": "assistant", "text": "По кактусу точно не скажу."},
     ]
     seen: list[str] = []
     seen_queries: list[str] = []
