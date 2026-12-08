@@ -173,7 +173,8 @@ def answer_user_message(
         logger.exception("failed to persist dialog window chat_id=%s", chat_id)
     t_end = time.perf_counter()
     logger.info(
-        "stage_ms chat_id=%s window=%.0f search=%.0f platform=%.0f model=%.0f send=%.0f persist=%.0f total=%.0f",
+        "stage_ms chat_id=%s window=%.0f search=%.0f platform=%.0f "
+        "model=%.0f send=%.0f persist=%.0f total=%.0f",
         chat_id,
         (t_window - t0) * 1000,
         (t_search - t_window) * 1000,

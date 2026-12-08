@@ -11,8 +11,16 @@ class _ZeroEmbedder:
 
 def test_named_plant_questions_rank_expected_cards() -> None:
     documents = [
-        ("plants/laurus.md", "Лавр благородный", "**Латынь:** Laurus nobilis\n**Полив:** умеренный полив лавра без застоя."),
-        ("plants/oak.md", "Дуб пушистый", "**Латынь:** Quercus pubescens\n**Полив:** дуб поливают редко."),
+        (
+            "plants/laurus.md",
+            "Лавр благородный",
+            "**Латынь:** Laurus nobilis\n**Полив:** умеренный полив лавра без застоя.",
+        ),
+        (
+            "plants/oak.md",
+            "Дуб пушистый",
+            "**Латынь:** Quercus pubescens\n**Полив:** дуб поливают редко.",
+        ),
         ("city.md", "Климат", "Норд-ост и морская соль в городе."),
     ]
     retriever = HybridRetriever(documents, _ZeroEmbedder())
