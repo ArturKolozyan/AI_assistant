@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 RRF_K = 60
 CANDIDATE_COUNT = 100
-TOP_K = 20
+TOP_K = 5
 QUERY_CONTEXT_CHARS = 800
 BM25_K1 = 1.5
 BM25_B = 0.75

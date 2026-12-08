@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import time
 
-import psycopg
 from psycopg.types.json import Json
+from psycopg_pool import ConnectionPool
 
 from app.domain.dialog import append_turns
 
@@ -32,14 +32,14 @@ def _coerce_messages(raw: object) -> list[dict[str, str]]:
 
 
 class DialogStore:
-    def __init__(self, database_url: str) -> None:
-        self._database_url = database_url
+    def __init__(self, pool: ConnectionPool) -> None:
+        self._pool = pool
 
     def initialize(self) -> None:
         last_error: Exception | None = None
         for attempt in range(10):
             try:
-                with psycopg.connect(self._database_url) as connection:
+                with self._pool.connection() as connection:
                     connection.execute(SCHEMA)
                     connection.commit()
                 return
@@ -50,7 +50,7 @@ class DialogStore:
             raise last_error
 
     def load(self, chat_id: str) -> list[dict[str, str]]:
-        with psycopg.connect(self._database_url) as connection:
+        with self._pool.connection() as connection:
             row = connection.execute(
                 "SELECT messages FROM dialog_windows WHERE chat_id = %s",
                 (chat_id,),
@@ -60,7 +60,7 @@ class DialogStore:
         return _coerce_messages(row[0])
 
     def append(self, chat_id: str, turns: list[dict[str, str]]) -> None:
-        with psycopg.connect(self._database_url) as connection:
+        with self._pool.connection() as connection:
             with connection.transaction():
                 connection.execute(
                     """

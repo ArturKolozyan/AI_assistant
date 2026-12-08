@@ -24,6 +24,17 @@ _RETRYABLE_ERRORS = (
 class GigaChatClient:
     def __init__(self, credentials: str) -> None:
         self._credentials = credentials.strip()
+        self._client = httpx.Client(
+            timeout=45.0,
+            verify=tls_verify(),
+            headers={
+                "Authorization": f"Bearer {self._credentials}",
+                "Content-Type": "application/json",
+            },
+        )
+
+    def close(self) -> None:
+        self._client.close()
 
     def complete(self, messages: Sequence[dict[str, str]]) -> str:
         if not self._credentials:
@@ -44,16 +55,7 @@ class GigaChatClient:
         last_text = ""
         for attempt in range(1, attempts + 1):
             try:
-                response = httpx.post(
-                    CHAT_URL,
-                    headers={
-                        "Authorization": f"Bearer {self._credentials}",
-                        "Content-Type": "application/json",
-                    },
-                    json=payload,
-                    timeout=90.0,
-                    verify=tls_verify(),
-                )
+                response = self._client.post(CHAT_URL, json=payload)
             except _RETRYABLE_ERRORS:
                 logger.warning("GigaChat transport error attempt=%s", attempt, exc_info=True)
                 if attempt == attempts:

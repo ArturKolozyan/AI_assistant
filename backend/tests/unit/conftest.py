@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(max_webhook_secret="")
+    return Settings(max_webhook_secret="test-secret")
 
 
 @pytest.fixture

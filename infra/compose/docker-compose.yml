@@ -12,8 +12,11 @@ services:
     environment:
       MAX_BOT_TOKEN: ${MAX_BOT_TOKEN:-}
       MAX_WEBHOOK_SECRET: ${MAX_WEBHOOK_SECRET:-}
+      MAX_BOT_USERNAME: ${MAX_BOT_USERNAME:-}
       GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS:-}
       DATABASE_URL: postgresql://bot:${POSTGRES_PASSWORD}@postgres:5432/bot
+      PLATFORM_API_BASE: ${PLATFORM_API_BASE:-https://green.ano-cst.ru}
+      PLATFORM_SERVICE_TOKEN: ${PLATFORM_SERVICE_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy

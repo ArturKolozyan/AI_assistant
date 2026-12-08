@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -116,15 +117,17 @@ class ChatDependencies:
     complete: Callable[[Sequence[dict[str, str]]], str]
     send_text: SendText
     send_action: SendAction
+    load_plant_context: Callable[[str, str | None], str] | None = None
 
 
 def _build_model_messages(
     window: list[dict[str, str]],
     fragments: list[tuple[str, str]],
     question: str,
+    plant_context: str = "",
 ) -> list[dict[str, str]]:
     materials = []
-    remaining = 40000
+    remaining = 8000
     for title, body in fragments:
         chunk = f"## {title}\n{body.strip()}\n"
         if len(chunk) > remaining:
@@ -134,6 +137,8 @@ def _build_model_messages(
         if remaining <= 0:
             break
     system = SYSTEM_PROMPT
+    if plant_context.strip():
+        system += "\n\n" + plant_context.strip()
     if materials:
         system += "\n\nМатериалы базы знаний для этого вопроса:\n\n" + "\n".join(materials)
     else:
@@ -146,11 +151,27 @@ def _build_model_messages(
     return messages
 
 
-def answer_user_message(deps: ChatDependencies, chat_id: str, text: str) -> None:
+def answer_user_message(
+    deps: ChatDependencies,
+    chat_id: str,
+    text: str,
+    *,
+    plant_id: str | None = None,
+) -> None:
+    t0 = time.perf_counter()
     window = deps.load_window(chat_id)
+    t_window = time.perf_counter()
     fragments = deps.search_documents(text, window)
+    t_search = time.perf_counter()
+    plant_context = ""
+    if deps.load_plant_context is not None:
+        plant_context = deps.load_plant_context(chat_id, plant_id) or ""
+    t_platform = time.perf_counter()
     deps.send_action(chat_id, "typing_on")
-    raw = deps.complete(_build_model_messages(window, fragments, text)).strip()
+    raw = deps.complete(
+        _build_model_messages(window, fragments, text, plant_context=plant_context)
+    ).strip()
+    t_model = time.perf_counter()
     reply, buttons = split_followups(raw)
     if not reply:
         logger.warning("model answer was empty")
@@ -167,3 +188,14 @@ def answer_user_message(deps: ChatDependencies, chat_id: str, text: str) -> None
         deps.send_text(chat_id, reply, buttons)
     else:
         deps.send_text(chat_id, reply)
+    t_end = time.perf_counter()
+    logger.info(
+        "stage_ms chat_id=%s window=%.0f search=%.0f platform=%.0f model=%.0f send=%.0f total=%.0f",
+        chat_id,
+        (t_window - t0) * 1000,
+        (t_search - t_window) * 1000,
+        (t_platform - t_search) * 1000,
+        (t_model - t_platform) * 1000,
+        (t_end - t_model) * 1000,
+        (t_end - t0) * 1000,
+    )

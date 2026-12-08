@@ -12,6 +12,11 @@ def extract_user_text_message(payload: object) -> tuple[str, str] | None:
     """
     if not isinstance(payload, dict):
         return None
+    update_type = payload.get("update_type")
+    if update_type not in (None, "message_created", "message_edited"):
+        # Explicit non-message updates are handled elsewhere.
+        if update_type == "bot_started":
+            return None
     message = payload.get("message")
     if not isinstance(message, dict):
         return None
@@ -29,3 +34,21 @@ def extract_user_text_message(payload: object) -> tuple[str, str] | None:
     if chat_id is None:
         return None
     return (str(chat_id), text.strip())
+
+
+def extract_bot_started(payload: object) -> tuple[str, str | None] | None:
+    """Return (chat_id, start_payload) for bot_started; never keep user PII."""
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("update_type") != "bot_started":
+        return None
+    chat_id = payload.get("chat_id") or payload.get("chatId")
+    if chat_id is None:
+        user = _as_dict(payload.get("user"))
+        chat_id = user.get("user_id") or user.get("userId")
+    if chat_id is None:
+        return None
+    raw = payload.get("payload")
+    if raw is not None and not isinstance(raw, str):
+        raw = None
+    return (str(chat_id), raw)

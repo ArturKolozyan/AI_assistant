@@ -1,4 +1,5 @@
-from app.domain.incoming import extract_user_text_message
+from app.domain.incoming import extract_bot_started, extract_user_text_message
+from app.domain.start_payload import AskStart, LinkStart, parse_start_payload
 
 
 def test_extracts_chat_id_and_text_without_personal_fields() -> None:
@@ -40,3 +41,24 @@ def test_ignores_bot_messages_and_empty_text() -> None:
     assert extract_user_text_message(bot) is None
     assert extract_user_text_message(empty) is None
     assert extract_user_text_message({"update_type": "message_removed"}) is None
+
+
+def test_extract_bot_started_without_pii() -> None:
+    payload = {
+        "update_type": "bot_started",
+        "chat_id": 55,
+        "user": {"user_id": 55, "name": "Иван", "username": "ivan"},
+        "payload": "123456",
+    }
+    result = extract_bot_started(payload)
+    assert result == ("55", "123456")
+    assert "Иван" not in str(result)
+
+
+def test_parse_start_payload_link_and_ask() -> None:
+    assert parse_start_payload("123456") == LinkStart(code="123456")
+    assert parse_start_payload("link:ABC") == LinkStart(code="ABC")
+    ask = parse_start_payload("ask:42:%D0%9A%D0%B0%D0%BA%20%D0%BF%D0%BE%D0%BB%D0%B8%D0%B2%D0%B0%D1%82%D1%8C")
+    assert isinstance(ask, AskStart)
+    assert ask.plant_id == "42"
+    assert ask.question == "Как поливать"

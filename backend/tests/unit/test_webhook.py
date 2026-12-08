@@ -5,7 +5,7 @@ from app.main import create_app
 from fastapi.testclient import TestClient
 
 
-def _client(monkeypatch: pytest.MonkeyPatch, secret: str = "") -> TestClient:
+def _client(monkeypatch: pytest.MonkeyPatch, secret: str = "test-secret") -> TestClient:
     settings = Settings(max_webhook_secret=secret)
     get_settings.cache_clear()
     monkeypatch.setattr("app.bootstrap.deps.get_settings", lambda: settings)
@@ -13,8 +13,17 @@ def _client(monkeypatch: pytest.MonkeyPatch, secret: str = "") -> TestClient:
     return TestClient(create_app())
 
 
+def test_webhook_rejects_empty_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = _client(monkeypatch, secret="").post("/webhook", json={})
+    assert response.status_code == 403
+
+
 def test_webhook_accepts_post(client: TestClient) -> None:
-    response = client.post("/webhook", json={"update_type": "message_created"})
+    response = client.post(
+        "/webhook",
+        json={"update_type": "message_created"},
+        headers={"X-Max-Bot-Api-Secret": "test-secret"},
+    )
     assert response.status_code == 200
 
 
@@ -30,3 +39,15 @@ def test_webhook_accepts_matching_secret(monkeypatch: pytest.MonkeyPatch) -> Non
         headers={"X-Max-Bot-Api-Secret": "expected-secret"},
     )
     assert response.status_code == 200
+
+
+def test_webhook_rejects_huge_body(client: TestClient) -> None:
+    response = client.post(
+        "/webhook",
+        content=b"x" * 70_000,
+        headers={
+            "X-Max-Bot-Api-Secret": "test-secret",
+            "Content-Type": "application/json",
+        },
+    )
+    assert response.status_code == 413
