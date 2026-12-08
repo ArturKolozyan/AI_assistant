@@ -185,6 +185,14 @@ def _wants_filter(question: str) -> bool:
     return any(cue in q for cue in FILTER_CUES)
 
 
+
+def _filter_token_match(left: str, right: str) -> bool:
+    if _soft_token_match(left, right) or _soft_token_match(right, left):
+        return True
+    # 3-char stem covers short Russian forms like соли/соль, моря/море.
+    return len(left) >= 3 and len(right) >= 3 and left[:3] == right[:3]
+
+
 class PlantCatalog:
     def __init__(self, records: Sequence[PlantRecord]) -> None:
         self.records = list(records)
@@ -222,7 +230,7 @@ class PlantCatalog:
 
     def filter_by_question(self, question: str) -> list[PlantRecord]:
         q_norm = _norm(question)
-        q_tokens = {token for token in q_norm.split() if len(token) > 2}
+        q_tokens = [token for token in q_norm.split() if len(token) > 2]
         if not q_tokens:
             return []
         scored: list[tuple[float, PlantRecord]] = []
@@ -236,12 +244,16 @@ class PlantCatalog:
                     ]
                 )
             )
-            overlap = q_tokens & set(blob.split())
-            if not overlap:
+            blob_tokens = blob.split()
+            overlap = 0
+            for qt in q_tokens:
+                if any(_filter_token_match(qt, bt) for bt in blob_tokens):
+                    overlap += 1
+            if overlap == 0:
                 continue
-            score = float(len(overlap))
+            score = float(overlap)
             # Prefer plants whose condition fields mention coastal/wind cues.
-            for cue in ("мор", "солен", "норд", "ветер", "засух", "школ"):
+            for cue in ("мор", "солен", "сол", "норд", "ветер", "засух", "школ"):
                 if cue in q_norm and cue in blob:
                     score += 1.5
             if score >= 2.0:

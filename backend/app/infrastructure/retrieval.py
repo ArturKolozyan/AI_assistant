@@ -4,7 +4,12 @@ import re
 from collections.abc import Sequence
 from typing import Protocol
 
-from app.domain.catalog import PlantCatalog, build_plant_records, fields_for_pack
+from app.domain.catalog import (
+    PlantCatalog,
+    PlantRecord,
+    build_plant_records,
+    fields_for_pack,
+)
 from app.domain.evidence import compact_evidence, format_plant_evidence
 from app.domain.retrieval import (
     CANDIDATE_COUNT,
@@ -158,7 +163,11 @@ class HybridRetriever:
             return self._pack_plants(plan.plants, plan.aspects)
         return self._open_hybrid(query)
 
-    def _pack_plants(self, plants, aspects) -> list[tuple[str, str]]:
+    def _pack_plants(
+        self,
+        plants: Sequence[PlantRecord],
+        aspects: Sequence[str],
+    ) -> list[tuple[str, str]]:
         keep = fields_for_pack(aspects, len(plants))
         per = max(220, PLANT_EVIDENCE_BUDGET // max(1, len(plants)))
         fragments: list[tuple[str, str]] = []
