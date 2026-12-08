@@ -58,7 +58,9 @@ def test_extract_bot_started_without_pii() -> None:
 def test_parse_start_payload_link_and_ask() -> None:
     assert parse_start_payload("123456") == LinkStart(code="123456")
     assert parse_start_payload("link:ABC") == LinkStart(code="ABC")
-    ask = parse_start_payload("ask:42:%D0%9A%D0%B0%D0%BA%20%D0%BF%D0%BE%D0%BB%D0%B8%D0%B2%D0%B0%D1%82%D1%8C")
+    ask = parse_start_payload(
+        "ask:42:%D0%9A%D0%B0%D0%BA%20%D0%BF%D0%BE%D0%BB%D0%B8%D0%B2%D0%B0%D1%82%D1%8C"
+    )
     assert isinstance(ask, AskStart)
     assert ask.plant_id == "42"
     assert ask.question == "Как поливать"

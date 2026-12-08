@@ -58,7 +58,10 @@ def _link_account(deps: LinkingDependencies, chat_id: str, code: str) -> None:
     )
     message = LINK_OK
     if result.username:
-        message = f"Аккаунт {result.username} связан. Можно спрашивать про растения прямо здесь или из приложения."
+        message = (
+            f"Аккаунт {result.username} связан. "
+            "Можно спрашивать про растения прямо здесь или из приложения."
+        )
     deps.send_text(chat_id, message)
 
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from psycopg_pool import ConnectionPool
 
@@ -29,7 +29,7 @@ class PlatformLink:
     def grant_valid(self) -> bool:
         if not self.grant_token or self.grant_expires_at is None:
             return False
-        return self.grant_expires_at > datetime.now(timezone.utc)
+        return self.grant_expires_at > datetime.now(UTC)
 
 
 class AccountStore:
@@ -50,8 +50,11 @@ class AccountStore:
     ) -> PlatformLink:
         expires_at: datetime | None = None
         if grant_token:
-            seconds = expires_in if expires_in and expires_in > 0 else int(GRANT_TTL.total_seconds())
-            expires_at = datetime.now(timezone.utc) + timedelta(seconds=seconds)
+            if expires_in and expires_in > 0:
+                seconds = expires_in
+            else:
+                seconds = int(GRANT_TTL.total_seconds())
+            expires_at = datetime.now(UTC) + timedelta(seconds=seconds)
         with self._pool.connection() as connection:
             connection.execute(
                 """
@@ -98,7 +101,7 @@ class AccountStore:
 
     def touch_grant(self, chat_id: str, seconds: int | None = None) -> None:
         delta = timedelta(seconds=seconds) if seconds and seconds > 0 else GRANT_TTL
-        new_expiry = datetime.now(timezone.utc) + delta
+        new_expiry = datetime.now(UTC) + delta
         with self._pool.connection() as connection:
             connection.execute(
                 """

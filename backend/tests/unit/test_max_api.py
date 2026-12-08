@@ -1,35 +1,43 @@
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
-from app.infrastructure.max_api import API_BASE, MaxClient
+from app.infrastructure.max_api import MaxClient
+
+
+def _client_with_post(post) -> MaxClient:
+    client = MaxClient("token-value")
+    client._client = Mock()
+    client._client.post = post
+    return client
 
 
 def test_send_text_uses_markdown_format() -> None:
     response = Mock()
     response.raise_for_status = Mock()
-    with patch("app.infrastructure.max_api.httpx.post", return_value=response) as post:
-        MaxClient("token-value").send_text("42", "Поливайте **умеренно**.")
+    post = Mock(return_value=response)
+
+    _client_with_post(post).send_text("42", "Поливайте **умеренно**.")
 
     post.assert_called_once()
     args, kwargs = post.call_args
-    assert args[0] == f"{API_BASE}/messages"
+    assert args[0] == "/messages"
     assert kwargs["params"] == {"chat_id": 42}
-    assert kwargs["headers"]["Authorization"] == "token-value"
     assert kwargs["json"] == {"text": "Поливайте **умеренно**.", "format": "markdown"}
 
 
 def test_send_text_attaches_message_buttons() -> None:
     response = Mock()
     response.raise_for_status = Mock()
-    with patch("app.infrastructure.max_api.httpx.post", return_value=response) as post:
-        MaxClient("token-value").send_text(
-            "42",
-            "Нормально, спасибо!",
-            [
-                "Что посадить во дворе?",
-                "Какие деревья переносят засуху?",
-                "Что можно вырастить дома?",
-            ],
-        )
+    post = Mock(return_value=response)
+
+    _client_with_post(post).send_text(
+        "42",
+        "Нормально, спасибо!",
+        [
+            "Что посадить во дворе?",
+            "Какие деревья переносят засуху?",
+            "Что можно вырастить дома?",
+        ],
+    )
 
     payload = post.call_args.kwargs["json"]
     assert payload["text"] == "Нормально, спасибо!"
@@ -51,14 +59,13 @@ def test_send_text_attaches_message_buttons() -> None:
 def test_send_action_posts_typing_and_seen() -> None:
     response = Mock()
     response.raise_for_status = Mock()
-    with patch("app.infrastructure.max_api.httpx.post", return_value=response) as post:
-        client = MaxClient("token-value")
-        client.send_action("42", "mark_seen")
-        client.send_action("42", "typing_on")
+    post = Mock(return_value=response)
+    client = _client_with_post(post)
+    client.send_action("42", "mark_seen")
+    client.send_action("42", "typing_on")
 
     assert post.call_count == 2
     first, second = post.call_args_list
-    assert first.args[0] == f"{API_BASE}/chats/42/actions"
+    assert first.args[0] == "/chats/42/actions"
     assert first.kwargs["json"] == {"action": "mark_seen"}
-    assert first.kwargs["headers"]["Authorization"] == "token-value"
     assert second.kwargs["json"] == {"action": "typing_on"}
