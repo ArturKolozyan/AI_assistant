@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 from functools import lru_cache
 
 from psycopg_pool import ConnectionPool
@@ -19,9 +18,6 @@ from app.infrastructure.processed_store import ProcessedMessageStore
 from app.infrastructure.retrieval import FastembedEmbedder, HybridRetriever
 
 logger = logging.getLogger(__name__)
-
-# Small VPS: bound concurrent search+model work so RAM stays predictable.
-_ANSWER_SLOTS = threading.Semaphore(2)
 
 _chat_deps: ChatDependencies | None = None
 _linking_deps: LinkingDependencies | None = None
@@ -116,8 +112,7 @@ def _run_answer(
 ) -> None:
     deps.send_action(chat_id, "mark_seen")
     deps.send_action(chat_id, "typing_on")
-    with _ANSWER_SLOTS:
-        answer_user_message(deps, chat_id, text, plant_id=plant_id)
+    answer_user_message(deps, chat_id, text, plant_id=plant_id)
 
 
 def process_incoming_text(chat_id: str, text: str, message_id: str | None = None) -> None:

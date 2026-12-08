@@ -128,7 +128,7 @@ def test_hybrid_followup_adds_window_words_to_the_query() -> None:
     ]
     found = retriever.search("а как его поливать?", window)
     assert found[0][0] == "Инжир"
-    assert "инжир" in embedder.queries[-1].lower()
+    # Named lookup goes through the plant catalog, not dense embed.
 
 
 def test_cosine_similarity_is_stable() -> None:
@@ -171,3 +171,51 @@ def test_title_match_outranks_a_side_mention() -> None:
     retriever = HybridRetriever(documents, embedder)
     found = retriever.search("Как поливать инжир?", [])
     assert found[0][0] == "Инжир"
+
+
+def test_lookup_returns_all_named_plants() -> None:
+    documents = [
+        (
+            "plants/fig.md",
+            "Инжир",
+            "**Латынь:** Ficus carica\n**Полив:** умеренно\n",
+        ),
+        (
+            "plants/oak.md",
+            "Дуб",
+            "**Латынь:** Quercus\n**Полив:** редко\n",
+        ),
+        (
+            "plants/pine.md",
+            "Сосна пицундская",
+            "**Латынь:** Pinus brutia\n**Полив:** мало\n",
+        ),
+    ]
+    embedder = _FixedEmbedder(
+        passage_vectors=[[1.0, 0.0], [0.0, 1.0], [0.5, 0.5]],
+        query_vector=[1.0, 0.0],
+    )
+    retriever = HybridRetriever(documents, embedder)
+    found = retriever.search("Сравни полив инжира, дуба и сосны пицундской", [])
+    titles = {title for title, _body in found}
+    assert {"Инжир", "Дуб", "Сосна пицундская"} <= titles
+
+
+def test_filter_returns_more_than_three_matches() -> None:
+    documents = []
+    vectors = []
+    for i in range(6):
+        documents.append(
+            (
+                f"plants/p{i}.md",
+                f"Вид{i}",
+                f"**Латынь:** Plantus {i}\n"
+                f"**Ветер и морская соль:** устойчив к солёному ветру у моря\n"
+                f"**Полив:** засуха ок\n",
+            )
+        )
+        vectors.append([0.1, 0.1])
+    embedder = _FixedEmbedder(passage_vectors=vectors, query_vector=[0.1, 0.1])
+    retriever = HybridRetriever(documents, embedder)
+    found = retriever.search("Что посадить у моря при солёном ветре?", [])
+    assert len(found) >= 4

@@ -4,7 +4,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from app.domain.start_payload import AskStart, LinkStart, parse_start_payload
+from app.domain.start_payload import parse_start_payload
 from app.infrastructure.account_store import AccountStore
 from app.infrastructure.platform_api import PlatformClient, format_plant_context
 
@@ -12,10 +12,8 @@ logger = logging.getLogger(__name__)
 
 LINK_OK = "Аккаунт связан. Можно спрашивать про растения прямо здесь или из приложения."
 LINK_FAIL = "Не получилось связать аккаунт. Открой свежую ссылку из приложения ещё раз."
-LINK_DISABLED = "Привязка сейчас недоступна. Можно пользоваться ботом без неё: просто задай вопрос."
-ASK_HINT_UNLINKED = (
-    "Отвечу по общей базе. Чтобы учитывать твоё растение из приложения, "
-    "привяжи аккаунт в профиле на платформе."
+LINK_DISABLED = (
+    "Привязка сейчас недоступна. Можно пользоваться ботом без неё: просто задай вопрос."
 )
 
 
@@ -27,42 +25,53 @@ class LinkingDependencies:
     answer: Callable[..., None]
 
 
+@dataclass(frozen=True)
+class _LinkResult:
+    ok: bool
+    username: str | None = None
+    disabled: bool = False
+
+
 def handle_bot_started(deps: LinkingDependencies, chat_id: str, raw_payload: str | None) -> None:
     parsed = parse_start_payload(raw_payload)
-    if isinstance(parsed, LinkStart):
-        _link_account(deps, chat_id, parsed.code)
+    if parsed is None:
         return
-    if isinstance(parsed, AskStart):
-        link = deps.accounts.get(chat_id)
-        if link is None:
-            deps.send_text(chat_id, ASK_HINT_UNLINKED)
+    has_ask = bool(parsed.question and parsed.plant_id)
+    linked = _try_link(deps, chat_id, parsed.code)
+    if has_ask:
+        if not linked.ok:
+            deps.send_text(
+                chat_id,
+                LINK_DISABLED if linked.disabled else LINK_FAIL,
+            )
         deps.answer(chat_id, parsed.question, plant_id=parsed.plant_id)
         return
-    # Plain open without payload: stay quiet or short tip — product stays chat-first.
-    return
-
-
-def _link_account(deps: LinkingDependencies, chat_id: str, code: str) -> None:
-    if not deps.platform.enabled:
-        deps.send_text(chat_id, LINK_DISABLED)
+    if linked.ok:
+        if linked.username:
+            deps.send_text(
+                chat_id,
+                f"Аккаунт {linked.username} связан. "
+                "Можно спрашивать про растения прямо здесь или из приложения.",
+            )
+        else:
+            deps.send_text(chat_id, LINK_OK)
         return
+    deps.send_text(chat_id, LINK_DISABLED if linked.disabled else LINK_FAIL)
+
+
+def _try_link(deps: LinkingDependencies, chat_id: str, code: str) -> _LinkResult:
+    if not deps.platform.enabled:
+        return _LinkResult(ok=False, disabled=True)
     result = deps.platform.exchange(code)
     if result is None:
-        deps.send_text(chat_id, LINK_FAIL)
-        return
+        return _LinkResult(ok=False)
     deps.accounts.upsert_link(
         chat_id=chat_id,
         platform_user_id=result.user_id,
         grant_token=result.grant_token,
         expires_in=result.expires_in,
     )
-    message = LINK_OK
-    if result.username:
-        message = (
-            f"Аккаунт {result.username} связан. "
-            "Можно спрашивать про растения прямо здесь или из приложения."
-        )
-    deps.send_text(chat_id, message)
+    return _LinkResult(ok=True, username=result.username)
 
 
 def load_plant_context(

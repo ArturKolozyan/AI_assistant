@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 _FIELD_RE = re.compile(r"^\*\*([^*]+):\*\*\s*(.*)$")
 
@@ -78,3 +79,34 @@ def compact_evidence(title: str, body: str, limit: int) -> str:
                 return _clip(draft, limit)
         return _clip("\n".join(lines), limit)
     return _clip(f"## {title}\n{body.strip()}", limit)
+
+
+def format_plant_evidence(
+    title: str,
+    fields: dict[str, str],
+    keep: Sequence[str],
+    limit: int,
+) -> str:
+    """Compact one plant card to named passport fields only."""
+    if limit <= 0:
+        return ""
+    lines = [f"## {title}"]
+    latin = fields.get("Латынь")
+    if latin and "Латынь" not in keep:
+        lines.append(f"Латынь: {latin}")
+    ordered = list(keep)
+    for name in fields:
+        if name not in ordered and name in _PREFERRED:
+            ordered.append(name)
+    for name in ordered:
+        value = fields.get(name)
+        if not value:
+            continue
+        value = " ".join(value.split())
+        if len(value) > 280:
+            value = value[:280].rstrip() + "…"
+        lines.append(f"{name}: {value}")
+        draft = "\n".join(lines)
+        if len(draft) >= limit:
+            return _clip(draft, limit)
+    return _clip("\n".join(lines), limit)

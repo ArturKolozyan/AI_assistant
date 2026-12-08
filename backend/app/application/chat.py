@@ -73,7 +73,7 @@ _NO_MATERIALS_NOTE = (
     "и переведи разговор к растениям, не говори что в базе нет опоры."
 )
 
-_MATERIALS_BUDGET = 4000
+_MATERIALS_BUDGET = 8000
 
 
 class SendText(Protocol):

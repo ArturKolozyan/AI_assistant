@@ -4,6 +4,8 @@ import re
 from collections.abc import Sequence
 from typing import Protocol
 
+from app.domain.catalog import PlantCatalog, build_plant_records, fields_for_pack
+from app.domain.evidence import compact_evidence, format_plant_evidence
 from app.domain.retrieval import (
     CANDIDATE_COUNT,
     LexicalIndex,
@@ -15,7 +17,6 @@ from app.domain.retrieval import (
     is_weak_question,
     ranked_identifiers,
     reciprocal_rank_fusion,
-    select_top_documents,
     tokenize,
 )
 
@@ -25,6 +26,9 @@ MIN_DENSE_COSINE = 0.22
 TITLE_HIT_BOOST = 8.0
 MIN_LEXICAL_SCORE = 6.0
 MIN_TERM_OVERLAP = 2
+# Soft fill for open hybrid: stop when compact evidence reaches this size.
+OPEN_EVIDENCE_BUDGET = 4000
+PLANT_EVIDENCE_BUDGET = 8000
 
 _CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
 _LATIN_LINE_PREFIX = "**Латынь:**"
@@ -138,6 +142,8 @@ class HybridRetriever:
         ]
         passages = [embedding_text(title, body) for _path, title, body in documents]
         self._vectors = embedder.embed_passages(passages) if documents else []
+        self._catalog = PlantCatalog(build_plant_records(documents))
+        self._by_path = {path: (title, body) for path, title, body in documents}
 
     def search(
         self,
@@ -147,6 +153,40 @@ class HybridRetriever:
         if is_weak_question(question) or not self._documents:
             return []
         query = build_search_query(question, window)
+        plan = self._catalog.plan(query)
+        if plan.mode in {"lookup", "filter"} and plan.plants:
+            return self._pack_plants(plan.plants, plan.aspects)
+        return self._open_hybrid(query)
+
+    def _pack_plants(self, plants, aspects) -> list[tuple[str, str]]:
+        keep = fields_for_pack(aspects, len(plants))
+        per = max(220, PLANT_EVIDENCE_BUDGET // max(1, len(plants)))
+        fragments: list[tuple[str, str]] = []
+        remaining = PLANT_EVIDENCE_BUDGET
+        for plant in plants:
+            limit = min(per, remaining)
+            if plant.fields:
+                body = format_plant_evidence(
+                    plant.title, plant.fields, keep, limit
+                )
+            else:
+                raw = self._by_path.get(plant.path, (plant.title, ""))[1]
+                body = compact_evidence(plant.title, raw, limit)
+            if not body:
+                continue
+            fragments.append((plant.title, body))
+            remaining -= len(body)
+            if remaining <= 0:
+                for extra in plants[len(fragments) :]:
+                    stub = (
+                        f"## {extra.title}\n"
+                        "(есть в базе; места в материалах не хватило)"
+                    )
+                    fragments.append((extra.title, stub))
+                break
+        return fragments
+
+    def _open_hybrid(self, query: str) -> list[tuple[str, str]]:
         query_tokens = stem_tokens(content_tokens(tokenize(query)))
         if not query_tokens:
             return []
@@ -187,4 +227,25 @@ class HybridRetriever:
         title_ranked = ranked_identifiers(self._identifiers, title_scores, CANDIDATE_COUNT)
 
         fused = reciprocal_rank_fusion([title_ranked, lexical, dense])
-        return select_top_documents(self._documents, fused)
+        return self._fill_budget(fused, OPEN_EVIDENCE_BUDGET)
+
+    def _fill_budget(
+        self,
+        ordered_paths: Sequence[str],
+        budget: int,
+    ) -> list[tuple[str, str]]:
+        fragments: list[tuple[str, str]] = []
+        remaining = budget
+        for path in ordered_paths:
+            item = self._by_path.get(path)
+            if item is None:
+                continue
+            title, body = item
+            piece = compact_evidence(title, body, remaining)
+            if not piece:
+                continue
+            fragments.append((title, piece))
+            remaining -= len(piece)
+            if remaining <= 0:
+                break
+        return fragments
