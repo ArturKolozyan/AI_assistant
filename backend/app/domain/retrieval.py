@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 RRF_K = 60
 CANDIDATE_COUNT = 100
-TOP_K = 5
+TOP_K = 3
 QUERY_CONTEXT_CHARS = 800
 BM25_K1 = 1.5
 BM25_B = 0.75
@@ -185,32 +186,64 @@ def build_search_query(
     return (" ".join(reversed(parts)) + " " + question).strip()
 
 
+@dataclass(frozen=True)
+class LexicalIndex:
+    """Precomputed lexical corpus. Built once at process start, queried per message."""
+
+    tokenized: tuple[tuple[str, ...], ...]
+    token_sets: tuple[frozenset[str], ...]
+    term_frequencies: tuple[Mapping[str, int], ...]
+    doc_lengths: tuple[int, ...]
+    avg_length: float
+    doc_count: int
+    df: Mapping[str, int]
+
+
+def build_lexical_index(documents: Sequence[Sequence[str]]) -> LexicalIndex:
+    tokenized = tuple(tuple(doc) for doc in documents)
+    token_sets = tuple(frozenset(doc) for doc in tokenized)
+    term_frequencies: list[dict[str, int]] = []
+    doc_lengths: list[int] = []
+    df: dict[str, int] = {}
+    for doc in tokenized:
+        tf: dict[str, int] = {}
+        for token in doc:
+            tf[token] = tf.get(token, 0) + 1
+        term_frequencies.append(tf)
+        doc_lengths.append(len(doc))
+        for token in tf:
+            df[token] = df.get(token, 0) + 1
+    doc_count = len(tokenized)
+    avg_length = (sum(doc_lengths) / doc_count) if doc_count else 0.0
+    return LexicalIndex(
+        tokenized=tokenized,
+        token_sets=token_sets,
+        term_frequencies=tuple(term_frequencies),
+        doc_lengths=tuple(doc_lengths),
+        avg_length=avg_length,
+        doc_count=doc_count,
+        df=df,
+    )
+
+
 def bm25_scores(
     query_tokens: Sequence[str],
-    documents: Sequence[Sequence[str]],
+    index: LexicalIndex,
     k1: float = BM25_K1,
     b: float = BM25_B,
 ) -> list[float]:
-    if not documents:
+    if index.doc_count == 0:
         return []
-    doc_count = len(documents)
-    avg_length = sum(len(doc) for doc in documents) / doc_count
-    df: dict[str, int] = {}
-    for doc in documents:
-        for token in set(doc):
-            df[token] = df.get(token, 0) + 1
     idf: dict[str, float] = {}
     for token in query_tokens:
         if token in idf:
             continue
-        freq = df.get(token, 0)
-        idf[token] = math.log(1 + (doc_count - freq + 0.5) / (freq + 0.5))
+        freq = index.df.get(token, 0)
+        idf[token] = math.log(1 + (index.doc_count - freq + 0.5) / (freq + 0.5))
     scores: list[float] = []
-    for doc in documents:
-        length = len(doc) or 1
-        tf: dict[str, int] = {}
-        for token in doc:
-            tf[token] = tf.get(token, 0) + 1
+    avg_length = index.avg_length or 1.0
+    for doc_index, tf in enumerate(index.term_frequencies):
+        length = index.doc_lengths[doc_index] or 1
         score = 0.0
         for token in query_tokens:
             term_freq = tf.get(token, 0)

@@ -224,3 +224,30 @@ def test_service_error_has_no_buttons() -> None:
     )
     assert sent == [("1", SERVICE_ERROR_REPLY)]
     assert buttons_sent == [None]
+
+
+def test_sends_reply_before_persisting_window() -> None:
+    order: list[str] = []
+    saved: dict[str, list[dict[str, str]]] = {}
+
+    def append(chat_id: str, turns: list[dict[str, str]]) -> None:
+        order.append("append")
+        saved[chat_id] = append_turns([], turns)
+
+    def send_text(chat_id: str, text: str, buttons: list[str] | None = None) -> None:
+        order.append("send")
+
+    answer_user_message(
+        ChatDependencies(
+            load_window=lambda chat_id: [],
+            append_window=append,
+            search_documents=lambda question, history: [],
+            complete=lambda messages: "Короткий ответ.",
+            send_text=send_text,
+            send_action=lambda chat_id, action: None,
+        ),
+        "9",
+        "Как дела?",
+    )
+    assert order == ["send", "append"]
+    assert "9" in saved

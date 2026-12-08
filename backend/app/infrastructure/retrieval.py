@@ -6,7 +6,9 @@ from typing import Protocol
 
 from app.domain.retrieval import (
     CANDIDATE_COUNT,
+    LexicalIndex,
     bm25_scores,
+    build_lexical_index,
     build_search_query,
     content_tokens,
     cosine_similarity,
@@ -127,9 +129,11 @@ class HybridRetriever:
         self._documents = documents
         self._embedder = embedder
         self._identifiers = [path for path, _title, _body in documents]
-        self._tokenized = [document_tokens(title, body) for _path, title, body in documents]
+        self._id_index = {path: index for index, path in enumerate(self._identifiers)}
+        tokenized = [document_tokens(title, body) for _path, title, body in documents]
+        self._lexical: LexicalIndex = build_lexical_index(tokenized)
         self._title_tokens = [
-            set(stem_tokens(content_tokens(tokenize(f"{title}\n{latin_name(body)}"))))
+            frozenset(stem_tokens(content_tokens(tokenize(f"{title}\n{latin_name(body)}"))))
             for _path, title, body in documents
         ]
         passages = [embedding_text(title, body) for _path, title, body in documents]
@@ -146,13 +150,13 @@ class HybridRetriever:
         query_tokens = stem_tokens(content_tokens(tokenize(query)))
         if not query_tokens:
             return []
-        lexical_scores = bm25_scores(query_tokens, self._tokenized)
+        lexical_scores = bm25_scores(query_tokens, self._lexical)
         query_set = set(query_tokens)
         for index, title_tokens in enumerate(self._title_tokens):
             title_hits = query_set & title_tokens
             if title_hits:
                 lexical_scores[index] += TITLE_HIT_BOOST * len(title_hits)
-            overlap = query_set & set(self._tokenized[index])
+            overlap = query_set & self._lexical.token_sets[index]
             if (
                 not title_hits
                 and len(overlap) < MIN_TERM_OVERLAP
@@ -166,18 +170,21 @@ class HybridRetriever:
         )
         if not lexical:
             return []
+
         query_vector = self._embedder.embed_query(query)
-        dense_scores = [
-            score if score >= MIN_DENSE_COSINE else 0.0
-            for score in (
-                cosine_similarity(query_vector, vector) for vector in self._vectors
-            )
-        ]
+        dense_scores = [0.0] * len(self._identifiers)
+        for path in lexical:
+            index = self._id_index[path]
+            score = cosine_similarity(query_vector, self._vectors[index])
+            if score >= MIN_DENSE_COSINE:
+                dense_scores[index] = score
         dense = ranked_identifiers(self._identifiers, dense_scores, CANDIDATE_COUNT)
-        title_ranked = ranked_identifiers(
-            self._identifiers,
-            [float(len(query_set & title_tokens)) for title_tokens in self._title_tokens],
-            CANDIDATE_COUNT,
-        )
+
+        title_scores = [0.0] * len(self._identifiers)
+        for path in lexical:
+            index = self._id_index[path]
+            title_scores[index] = float(len(query_set & self._title_tokens[index]))
+        title_ranked = ranked_identifiers(self._identifiers, title_scores, CANDIDATE_COUNT)
+
         fused = reciprocal_rank_fusion([title_ranked, lexical, dense])
         return select_top_documents(self._documents, fused)

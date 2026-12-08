@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-import psycopg
 from psycopg_pool import ConnectionPool
 
 SCHEMA = """

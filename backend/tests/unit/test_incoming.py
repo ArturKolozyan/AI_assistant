@@ -1,4 +1,4 @@
-from app.domain.incoming import extract_bot_started, extract_user_text_message
+from app.domain.incoming import IncomingText, extract_bot_started, extract_user_text_message
 from app.domain.start_payload import AskStart, LinkStart, parse_start_payload
 
 
@@ -18,8 +18,8 @@ def test_extracts_chat_id_and_text_without_personal_fields() -> None:
         },
     }
     result = extract_user_text_message(payload)
-    assert result == ("99", "Что посадить у моря?")
-    assert "Иван" not in result[0]
+    assert result == IncomingText(chat_id="99", text="Что посадить у моря?", message_id=None)
+    assert "Иван" not in result.chat_id
     assert "ivan" not in str(result)
 
 
@@ -62,3 +62,29 @@ def test_parse_start_payload_link_and_ask() -> None:
     assert isinstance(ask, AskStart)
     assert ask.plant_id == "42"
     assert ask.question == "Как поливать"
+
+
+def test_extracts_message_mid() -> None:
+    payload = {
+        "update_type": "message_created",
+        "message": {
+            "sender": {"user_id": 11, "is_bot": False},
+            "recipient": {"chat_id": 99},
+            "body": {"mid": "mid-1", "text": "Полив?"},
+        },
+    }
+    assert extract_user_text_message(payload) == IncomingText(
+        chat_id="99", text="Полив?", message_id="mid-1"
+    )
+
+
+def test_ignores_message_edited() -> None:
+    payload = {
+        "update_type": "message_edited",
+        "message": {
+            "sender": {"user_id": 1, "is_bot": False},
+            "recipient": {"chat_id": 2},
+            "body": {"text": "Исправленный вопрос"},
+        },
+    }
+    assert extract_user_text_message(payload) is None

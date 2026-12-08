@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from functools import lru_cache
 
 from psycopg_pool import ConnectionPool
@@ -14,9 +15,13 @@ from app.infrastructure.gigachat_api import GigaChatClient
 from app.infrastructure.knowledge import knowledge_base_path, load_documents
 from app.infrastructure.max_api import MaxClient
 from app.infrastructure.platform_api import PlatformClient
+from app.infrastructure.processed_store import ProcessedMessageStore
 from app.infrastructure.retrieval import FastembedEmbedder, HybridRetriever
 
 logger = logging.getLogger(__name__)
+
+# Small VPS: bound concurrent search+model work so RAM stays predictable.
+_ANSWER_SLOTS = threading.Semaphore(2)
 
 _chat_deps: ChatDependencies | None = None
 _linking_deps: LinkingDependencies | None = None
@@ -24,6 +29,7 @@ _pool: ConnectionPool | None = None
 _max_client: MaxClient | None = None
 _gigachat: GigaChatClient | None = None
 _platform: PlatformClient | None = None
+_processed: ProcessedMessageStore | None = None
 
 
 @lru_cache(maxsize=1)
@@ -32,7 +38,7 @@ def get_settings() -> Settings:
 
 
 def setup_runtime() -> None:
-    global _chat_deps, _linking_deps, _pool, _max_client, _gigachat, _platform
+    global _chat_deps, _linking_deps, _pool, _max_client, _gigachat, _platform, _processed
     settings = get_settings()
     if not settings.database_url:
         _chat_deps = None
@@ -46,6 +52,9 @@ def setup_runtime() -> None:
     store.initialize()
     accounts = AccountStore(_pool)
     accounts.initialize()
+
+    _processed = ProcessedMessageStore(_pool)
+    _processed.initialize()
 
     documents = load_documents(knowledge_base_path())
     retriever = HybridRetriever(documents, FastembedEmbedder())
@@ -69,9 +78,7 @@ def setup_runtime() -> None:
 
     def _answer(chat_id: str, text: str, plant_id: str | None = None) -> None:
         assert _chat_deps is not None
-        _chat_deps.send_action(chat_id, "mark_seen")
-        _chat_deps.send_action(chat_id, "typing_on")
-        answer_user_message(_chat_deps, chat_id, text, plant_id=plant_id)
+        _run_answer(_chat_deps, chat_id, text, plant_id=plant_id)
 
     _linking_deps = LinkingDependencies(
         accounts=accounts,
@@ -82,9 +89,10 @@ def setup_runtime() -> None:
 
 
 def teardown_runtime() -> None:
-    global _chat_deps, _linking_deps, _pool, _max_client, _gigachat, _platform
+    global _chat_deps, _linking_deps, _pool, _max_client, _gigachat, _platform, _processed
     _chat_deps = None
     _linking_deps = None
+    _processed = None
     if _max_client is not None:
         _max_client.close()
         _max_client = None
@@ -99,15 +107,30 @@ def teardown_runtime() -> None:
         _pool = None
 
 
-def process_incoming_text(chat_id: str, text: str) -> None:
+def _run_answer(
+    deps: ChatDependencies,
+    chat_id: str,
+    text: str,
+    *,
+    plant_id: str | None = None,
+) -> None:
+    deps.send_action(chat_id, "mark_seen")
+    deps.send_action(chat_id, "typing_on")
+    with _ANSWER_SLOTS:
+        answer_user_message(deps, chat_id, text, plant_id=plant_id)
+
+
+def process_incoming_text(chat_id: str, text: str, message_id: str | None = None) -> None:
     deps = _chat_deps
     if deps is None:
         logger.warning("chat runtime is not ready, skip message")
         return
+    if message_id and _processed is not None:
+        if not _processed.try_claim(message_id, chat_id):
+            logger.info("skip duplicate message_id=%s chat_id=%s", message_id, chat_id)
+            return
     try:
-        deps.send_action(chat_id, "mark_seen")
-        deps.send_action(chat_id, "typing_on")
-        answer_user_message(deps, chat_id, text)
+        _run_answer(deps, chat_id, text)
     except Exception:
         logger.exception("failed to answer chat_id=%s", chat_id)
         try:

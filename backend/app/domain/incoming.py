@@ -1,22 +1,30 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 
 def _as_dict(value: object) -> dict[str, object]:
     return value if isinstance(value, dict) else {}
 
 
-def extract_user_text_message(payload: object) -> tuple[str, str] | None:
-    """Return (chat_id, text) for a user text message; ignore everything else.
+@dataclass(frozen=True)
+class IncomingText:
+    chat_id: str
+    text: str
+    message_id: str | None
+
+
+def extract_user_text_message(payload: object) -> IncomingText | None:
+    """Return chat text for a new user message; ignore everything else.
 
     Personal fields such as name or username are never read into the result.
     """
     if not isinstance(payload, dict):
         return None
     update_type = payload.get("update_type")
-    if update_type not in (None, "message_created", "message_edited"):
-        # Explicit non-message updates are handled elsewhere.
-        if update_type == "bot_started":
-            return None
+    # Only a new message is a new question. Edits are ignored on purpose.
+    if update_type != "message_created":
+        return None
     message = payload.get("message")
     if not isinstance(message, dict):
         return None
@@ -33,7 +41,9 @@ def extract_user_text_message(payload: object) -> tuple[str, str] | None:
         chat_id = sender.get("user_id") or sender.get("userId")
     if chat_id is None:
         return None
-    return (str(chat_id), text.strip())
+    mid = body.get("mid")
+    message_id = str(mid).strip() if isinstance(mid, str) and mid.strip() else None
+    return IncomingText(chat_id=str(chat_id), text=text.strip(), message_id=message_id)
 
 
 def extract_bot_started(payload: object) -> tuple[str, str | None] | None:

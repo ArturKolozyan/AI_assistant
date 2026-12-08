@@ -49,7 +49,7 @@ class GigaChatClient:
             "temperature": 0.5,
             "presence_penalty": 0,
             "top_p": 0.95,
-            "provider": {"sort": "price"},
+            "provider": {"sort": "latency"},
         }
         attempts = 1 + _EMPTY_RETRIES
         last_text = ""

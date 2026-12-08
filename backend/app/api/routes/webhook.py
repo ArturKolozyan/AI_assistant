@@ -52,15 +52,20 @@ async def handle_webhook(
 
     extracted = extract_user_text_message(payload)
     if extracted is not None:
-        chat_id, text = extracted
+        text = extracted.text
         if len(text) > _MAX_TEXT_CHARS:
             text = text[:_MAX_TEXT_CHARS]
-        background_tasks.add_task(_run_incoming, chat_id, text)
+        background_tasks.add_task(
+            _run_incoming,
+            extracted.chat_id,
+            text,
+            extracted.message_id,
+        )
     return Response(status_code=200)
 
 
-async def _run_incoming(chat_id: str, text: str) -> None:
-    await asyncio.to_thread(process_incoming_text, chat_id, text)
+async def _run_incoming(chat_id: str, text: str, message_id: str | None) -> None:
+    await asyncio.to_thread(process_incoming_text, chat_id, text, message_id)
 
 
 async def _run_bot_started(chat_id: str, start_payload: str | None) -> None:
