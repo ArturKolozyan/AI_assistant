@@ -322,6 +322,59 @@ class PlantCatalog:
                 )
         return CatalogPlan(mode="open", plants=(), aspects=aspects)
 
+    def match_names(
+        self,
+        text: str,
+        extra_forms: dict[str, str] | None = None,
+    ) -> list[PlantRecord]:
+        """Plants whose names are close to words in the question, including unusual forms."""
+        hay = _norm(text)
+        if not hay:
+            return []
+        blocked = _NAME_SKIP | _GENERIC_NAME_WORDS
+        forms: list[str] = []
+        seen_forms: set[str] = set()
+        for token in hay.split():
+            candidates = [token]
+            if extra_forms and token in extra_forms:
+                candidates.append(_norm(extra_forms[token]))
+            for form in candidates:
+                if form in blocked or len(form) < 3 or form in seen_forms:
+                    continue
+                seen_forms.add(form)
+                forms.append(form)
+        matched: list[tuple[float, PlantRecord, frozenset[str]]] = []
+        hits_by_form: dict[str, set[str]] = {form: set() for form in forms}
+        for record in self.records:
+            names = plant_name_tokens(record.title, record.latin)
+            best = 0.0
+            hit_forms: set[str] = set()
+            for form in forms:
+                score = max((name_similarity(form, name) for name in names), default=0.0)
+                if score >= 0.74:
+                    hit_forms.add(form)
+                    hits_by_form[form].add(record.path)
+                    best = max(best, score)
+            if hit_forms:
+                matched.append((best, record, frozenset(hit_forms)))
+        if not matched:
+            return []
+        narrowed: set[str] = set()
+        for form, paths in hits_by_form.items():
+            if len(paths) < 2:
+                continue
+            for other, other_paths in hits_by_form.items():
+                if other == form or not other_paths:
+                    continue
+                if other_paths < paths:
+                    narrowed.update(paths - other_paths)
+        kept = [item for item in matched if item[1].path not in narrowed]
+        if not kept:
+            kept = matched
+        kept.sort(key=lambda item: (-item[0], item[1].title))
+        top = kept[0][0]
+        return [record for score, record, _hits in kept if score >= top - 0.05]
+
 
 def fields_for_pack(aspects: Sequence[str], plant_count: int) -> tuple[str, ...]:
     if aspects:
@@ -335,3 +388,283 @@ def fields_for_pack(aspects: Sequence[str], plant_count: int) -> tuple[str, ...]
             "Безопасность",
         )
     return DEFAULT_FIELDS
+
+
+_NAME_SKIP = frozenset(
+    {
+        "дерево",
+        "деревья",
+        "формы",
+        "форма",
+        "только",
+        "сорта",
+        "сорт",
+        "виды",
+        "видов",
+        "вид",
+        "декоративные",
+        "декоративная",
+        "декоративный",
+        "обыкновенный",
+        "обыкновенная",
+        "обыкновенные",
+        "устойчивые",
+        "близкие",
+        "местных",
+        "местные",
+        "культивары",
+        "cultivars",
+        "кустарник",
+        "кустарники",
+        "кустарниковая",
+        "кустарниковый",
+        "кустарниковое",
+        "хвойные",
+        "лиана",
+        "лианы",
+        "растение",
+        "растения",
+        "полив",
+        "полива",
+        "поливе",
+        "поливом",
+        "поливу",
+        "полить",
+        "поливать",
+        "поливают",
+        "также",
+        "включая",
+        "группа",
+        "другие",
+        "проектом",
+        "роды",
+        "уточнять",
+        "чаще",
+        "species",
+        "syn",
+        "var",
+        "subsp",
+        "spp",
+        "почвопокровный",
+        "почвопокровные",
+        "комнатный",
+        "комнатная",
+        "комнатные",
+        "горшке",
+        "горшок",
+        "горшка",
+        "кашпо",
+        "стерильный",
+        "гибрид",
+        "гибриды",
+        "документированный",
+        "документированные",
+        "предпочтительно",
+        "бесплодные",
+        "мужские",
+        "беспушовые",
+        "беспушовые",
+        "клоны",
+        "исключена",
+        "исключен",
+        "адаптированные",
+        "питомниковые",
+        "стелющиеся",
+        "как",
+        "или",
+        "для",
+        "при",
+        "без",
+    }
+)
+
+
+_INFLECTION_ENDINGS = frozenset(
+    {
+        "а",
+        "я",
+        "у",
+        "ю",
+        "е",
+        "о",
+        "ы",
+        "и",
+        "ой",
+        "ей",
+        "ом",
+        "ем",
+        "ам",
+        "ям",
+        "ами",
+        "ями",
+        "ах",
+        "ях",
+        "ов",
+        "ев",
+        "ью",
+        "ья",
+        "ье",
+        "ьи",
+        "ого",
+        "его",
+        "ому",
+        "ему",
+        "ым",
+        "им",
+        "ых",
+        "их",
+        "ую",
+        "юю",
+        "ая",
+        "яя",
+        "ое",
+        "ее",
+        "ые",
+        "ие",
+    }
+)
+
+
+_DIMINUTIVE_SUFFIXES = (
+    "енька",
+    "онька",
+    "очка",
+    "ечка",
+    "ушка",
+    "юшка",
+    "чик",
+    "щик",
+    "ица",
+    "ик",
+    "ок",
+    "ек",
+    "ка",
+    "це",
+    "цо",
+)
+
+_NAME_SPLIT_RE = re.compile(r"\s+(?:и|/|,|;)\s+|\s*/\s*|[,;/()]")
+
+
+def _edit_distance(left: str, right: str) -> int:
+    if left == right:
+        return 0
+    if not left:
+        return len(right)
+    if not right:
+        return len(left)
+    previous = list(range(len(right) + 1))
+    for i, left_char in enumerate(left, start=1):
+        current = [i]
+        for j, right_char in enumerate(right, start=1):
+            current.append(
+                min(
+                    previous[j] + 1,
+                    current[j - 1] + 1,
+                    previous[j - 1] + (left_char != right_char),
+                )
+            )
+        previous = current
+    return previous[-1]
+
+
+def _bigrams(text: str) -> list[str]:
+    padded = f"^{text}$"
+    return [padded[index : index + 2] for index in range(len(padded) - 1)]
+
+
+def _dice(left: str, right: str) -> float:
+    left_grams = _bigrams(left)
+    right_grams = _bigrams(right)
+    if not left_grams or not right_grams:
+        return 0.0
+    left_counts: dict[str, int] = {}
+    right_counts: dict[str, int] = {}
+    for gram in left_grams:
+        left_counts[gram] = left_counts.get(gram, 0) + 1
+    for gram in right_grams:
+        right_counts[gram] = right_counts.get(gram, 0) + 1
+    overlap = 0
+    for gram, count in left_counts.items():
+        overlap += min(count, right_counts.get(gram, 0))
+    return 2 * overlap / (len(left_grams) + len(right_grams))
+
+
+def _diminutive_bases(token: str) -> list[str]:
+    bases = [token]
+    for suffix in _DIMINUTIVE_SUFFIXES:
+        if token.endswith(suffix) and len(token) - len(suffix) >= 3:
+            bases.append(token[: -len(suffix)])
+            break
+    return bases
+
+
+def plant_name_tokens(title: str, latin: str) -> tuple[str, ...]:
+    """Name words of one card, without group and habitat words."""
+    words: list[str] = []
+    seen: set[str] = set()
+
+    def add(word: str) -> None:
+        key = _norm(word)
+        if len(key) < 3 or key in _NAME_SKIP or key in seen or key in _GENERIC_NAME_WORDS:
+            return
+        seen.add(key)
+        words.append(key)
+
+    for chunk in _NAME_SPLIT_RE.split(title):
+        parts = [part for part in _norm(chunk).split() if part]
+        if not parts:
+            continue
+        head = parts[0]
+        if head in _NAME_SKIP or head in _GENERIC_NAME_WORDS:
+            if len(parts) > 1:
+                add(parts[1])
+        else:
+            add(head)
+        for part in parts[1:]:
+            if part in {"в", "как", "на"}:
+                break
+            add(part)
+    for piece in re.split(r"[/,;]+", latin):
+        for word in _norm(piece).split():
+            add(word)
+    return tuple(words)
+
+
+def name_similarity(token: str, name: str) -> float:
+    token = _norm(token)
+    name = _norm(name)
+    if not token or not name:
+        return 0.0
+    best = 0.0
+    for form in _diminutive_bases(token):
+        if form == name:
+            return 1.0
+        if form != name and (name.startswith(form) or form.startswith(name)):
+            shorter, longer = (form, name) if len(form) < len(name) else (name, form)
+            remainder = longer[len(shorter):]
+            if len(shorter) >= 3 and remainder in _INFLECTION_ENDINGS:
+                best = max(best, 0.9)
+        distance = _edit_distance(form, name)
+        longest = max(len(form), len(name))
+        if longest >= 5 and distance <= 1 and form[:1] == name[:1]:
+            best = max(best, 0.84)
+        elif (
+            longest >= 6
+            and distance <= 2
+            and distance / longest <= 0.34
+            and form[:1] == name[:1]
+        ):
+            best = max(best, 0.78)
+        elif (
+            longest == 4
+            and distance <= 1
+            and min(len(form), len(name)) >= 4
+            and form[:1] == name[:1]
+        ):
+            best = max(best, 0.74)
+    if best < 0.7:
+        similarity = _dice(token, name)
+        if similarity >= 0.55:
+            best = max(best, similarity)
+    return best

@@ -154,6 +154,26 @@ def needs_dialog_context(question: str) -> bool:
     return len(tokens) <= 1 or has_anaphora(question)
 
 
+_SELECTION_RE = re.compile(
+    r"(?i)посади|посадк|подбер|подобр|подойд|подошл|"
+    r"какие\s+растен|какие\s+вид|какие\s+кустар|какие\s+дерев"
+)
+_ASPECT_FOLLOWUP_RE = re.compile(
+    r"(?i)полив|свет|тен[ьи]|солнц|сорт|школ|зим|летн|летом|зон|"
+    r"почв|уход|обрез|влаг|засух|ветер|безопас|ядов"
+)
+
+
+def continues_previous_topic(question: str) -> bool:
+    """Short follow-up, anaphora, or an aspect question without a new subject."""
+    if needs_dialog_context(question):
+        return True
+    normalized = question.lower().replace("ё", "е")
+    if _SELECTION_RE.search(normalized):
+        return False
+    return _ASPECT_FOLLOWUP_RE.search(normalized) is not None
+
+
 def is_weak_question(question: str) -> bool:
     return not content_tokens(tokenize(question)) and not has_anaphora(question)
 
@@ -180,7 +200,7 @@ def build_search_query(
     if (
         not question
         or current_names_plants
-        or not needs_dialog_context(question)
+        or not continues_previous_topic(question)
         or not window
     ):
         return question

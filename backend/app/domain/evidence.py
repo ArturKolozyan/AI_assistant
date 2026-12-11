@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
 
 # Whole sentences that only tell the editor what not to invent or where to look.
@@ -153,9 +152,10 @@ def format_plant_evidence(
     if latin and "Латынь" not in keep:
         lines.append(f"Латынь: {latin}")
     ordered = list(keep)
-    for name in fields:
-        if name not in ordered and name in _PREFERRED:
-            ordered.append(name)
+    if not keep:
+        for name in fields:
+            if name not in ordered and name in _PREFERRED:
+                ordered.append(name)
     for name in ordered:
         value = fields.get(name)
         if not value:

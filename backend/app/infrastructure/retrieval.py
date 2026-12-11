@@ -8,6 +8,7 @@ from app.domain.catalog import (
     PlantCatalog,
     PlantRecord,
     build_plant_records,
+    detect_aspects,
     fields_for_pack,
 )
 from app.domain.evidence import compact_evidence, format_plant_evidence
@@ -97,6 +98,10 @@ def stem_tokens(tokens: Sequence[str]) -> list[str]:
     normalized: list[str] = []
     for token in tokens:
         normalized.extend(normalize_token(token))
+        if "-" in token:
+            for part in token.split("-"):
+                if len(part) > 1:
+                    normalized.extend(normalize_token(part))
     return normalized
 
 
@@ -157,16 +162,43 @@ class HybridRetriever:
     ) -> list[tuple[str, str]]:
         if is_weak_question(question) or not self._documents:
             return []
-        named_now = self._catalog.names_specific_plant(question)
+        named_now = bool(self._catalog.match_names(question, self._lemma_forms(question)))
         query = build_search_query(
             question,
             window,
             current_names_plants=named_now,
         )
-        plan = self._catalog.plan(query)
-        if plan.mode in {"lookup", "filter"} and plan.plants:
-            return self._pack_plants(plan.plants, plan.aspects)
-        return self._open_hybrid(query)
+        named = self._catalog.match_names(query, self._lemma_forms(query))
+        aspects = detect_aspects(question) or detect_aspects(query)
+        if named:
+            return self._pack_plants(named, aspects)
+        return self._open_hybrid(query, aspects)
+
+    def _lemma_forms(self, text: str) -> dict[str, str]:
+        forms: dict[str, str] = {}
+        for token in tokenize(text):
+            if not _CYRILLIC_RE.search(token):
+                continue
+            parses = _analyzer().parse(token)
+            noun_lemmas = [
+                str(parse.normal_form)
+                for parse in parses
+                if "NOUN" in str(parse.tag) and parse.normal_form
+            ]
+            if token in noun_lemmas:
+                continue
+            chosen = ""
+            for lemma in noun_lemmas:
+                if lemma != token:
+                    chosen = lemma
+                    break
+            if not chosen:
+                lemma = str(parses[0].normal_form)
+                if lemma and lemma != token:
+                    chosen = lemma
+            if chosen:
+                forms[token] = chosen
+        return forms
 
     def _pack_plants(
         self,
@@ -179,6 +211,8 @@ class HybridRetriever:
         remaining = PLANT_EVIDENCE_BUDGET
         for plant in plants:
             limit = min(per, remaining)
+            if limit <= 0:
+                break
             if plant.fields:
                 body = format_plant_evidence(
                     plant.title, plant.fields, keep, limit
@@ -190,17 +224,13 @@ class HybridRetriever:
                 continue
             fragments.append((plant.title, body))
             remaining -= len(body)
-            if remaining <= 0:
-                for extra in plants[len(fragments) :]:
-                    stub = (
-                        f"## {extra.title}\n"
-                        "(вид известен; в эту справку подробности не вошли)"
-                    )
-                    fragments.append((extra.title, stub))
-                break
         return fragments
 
-    def _open_hybrid(self, query: str) -> list[tuple[str, str]]:
+    def _open_hybrid(
+        self,
+        query: str,
+        aspects: Sequence[str],
+    ) -> list[tuple[str, str]]:
         query_tokens = stem_tokens(content_tokens(tokenize(query)))
         if not query_tokens:
             return []
@@ -222,40 +252,84 @@ class HybridRetriever:
             lexical_scores,
             CANDIDATE_COUNT,
         )
-        if not lexical:
-            return []
 
         query_vector = self._embedder.embed_query(query)
         dense_scores = [0.0] * len(self._identifiers)
-        for path in lexical:
-            index = self._id_index[path]
-            score = cosine_similarity(query_vector, self._vectors[index])
+        for index, vector in enumerate(self._vectors):
+            score = cosine_similarity(query_vector, vector)
             if score >= MIN_DENSE_COSINE:
                 dense_scores[index] = score
         dense = ranked_identifiers(self._identifiers, dense_scores, CANDIDATE_COUNT)
+        # Dense still scores the whole bank, but without a word hit or a plant name
+        # a weak semantic neighbour is not enough to attach random texts.
+        if not lexical:
+            return []
 
         title_scores = [0.0] * len(self._identifiers)
-        for path in lexical:
-            index = self._id_index[path]
-            title_scores[index] = float(len(query_set & self._title_tokens[index]))
+        for index, title_tokens in enumerate(self._title_tokens):
+            title_scores[index] = float(len(query_set & title_tokens))
         title_ranked = ranked_identifiers(self._identifiers, title_scores, CANDIDATE_COUNT)
 
         fused = reciprocal_rank_fusion([title_ranked, lexical, dense])
-        return self._fill_budget(fused, OPEN_EVIDENCE_BUDGET)
+        nearest = self._nearest(fused, lexical_scores, dense_scores)
+        # Keep the strongest word matches: dense ranks of unrelated plants
+        # can otherwise push the topical text out of the short evidence.
+        leaders = ranked_identifiers(self._identifiers, lexical_scores, 2)
+        ordered: list[str] = []
+        for path in [*leaders, *nearest]:
+            if path not in ordered:
+                ordered.append(path)
+            if len(ordered) >= 6:
+                break
+        return self._fill_budget(ordered, OPEN_EVIDENCE_BUDGET, aspects)
+
+    def _nearest(
+        self,
+        ordered_paths: Sequence[str],
+        lexical_scores: Sequence[float],
+        dense_scores: Sequence[float],
+    ) -> list[str]:
+        """Keep the closest documents, not the whole ranked tail."""
+        if not ordered_paths:
+            return []
+        best_dense = max(dense_scores) if dense_scores else 0.0
+        kept: list[str] = []
+        for path in ordered_paths:
+            index = self._id_index[path]
+            lexical = lexical_scores[index]
+            dense = dense_scores[index]
+            if lexical <= 0 and dense <= 0:
+                continue
+            if lexical <= 0 and best_dense > 0 and dense < best_dense - 0.08:
+                continue
+            kept.append(path)
+            if len(kept) >= 6:
+                break
+        return kept
 
     def _fill_budget(
         self,
         ordered_paths: Sequence[str],
         budget: int,
+        aspects: Sequence[str] = (),
     ) -> list[tuple[str, str]]:
         fragments: list[tuple[str, str]] = []
         remaining = budget
+        keep = fields_for_pack(aspects, len(ordered_paths)) if aspects else ()
         for path in ordered_paths:
             item = self._by_path.get(path)
-            if item is None:
+            if item is None or remaining <= 0:
                 continue
             title, body = item
-            piece = compact_evidence(title, body, remaining)
+            record = self._catalog._by_path.get(path)
+            if record is not None and record.fields and keep:
+                piece = format_plant_evidence(title, record.fields, keep, remaining)
+            elif record is not None and record.fields:
+                piece = format_plant_evidence(
+                    title, record.fields, fields_for_pack((), 1), remaining
+                )
+            else:
+                piece = compact_evidence(title, body, remaining)
             if not piece:
                 continue
             fragments.append((title, piece))
