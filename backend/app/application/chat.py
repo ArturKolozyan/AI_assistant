@@ -107,6 +107,18 @@ class ChatDependencies:
     load_plant_context: Callable[[str, str | None], str] | None = None
 
 
+
+def _clip_packed(text: str, limit: int) -> str:
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    cut = text.rfind("\n", 0, limit)
+    if cut < limit // 2:
+        cut = limit
+    return text[:cut].rstrip()
+
+
 def _build_model_messages(
     window: list[dict[str, str]],
     fragments: list[tuple[str, str]],
@@ -116,7 +128,11 @@ def _build_model_messages(
     materials = []
     remaining = _MATERIALS_BUDGET
     for title, body in fragments:
-        piece = compact_evidence(title, body, remaining)
+        stripped = body.strip()
+        if stripped.startswith("#"):
+            piece = _clip_packed(stripped, remaining)
+        else:
+            piece = compact_evidence(title, body, remaining)
         if not piece:
             break
         materials.append(piece)
