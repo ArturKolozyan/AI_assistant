@@ -3,6 +3,59 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
+
+# Whole sentences that only tell the editor what not to invent or where to look.
+_DROP_SENTENCE = re.compile(
+    r"(?i)^(?:"
+    r"код зоны не выдумывай\.?"
+    r"|так и скажи,?\s*не додумывай код зоны\.?"
+    r"|смотри файл про ограничения\.?"
+    r"|не выдумывай\b.*"
+    r"|для советов по почве, поливу и обрезке\b.*"
+    r"|сорт, срок созревания и устойчивость к зиме без источника не выдумывай\.?"
+    r")$"
+)
+
+_CLAUSE_CUTS = (
+    re.compile(r"(?i),?\s*сорт без источника не выдумывай"),
+    re.compile(
+        r"(?i),?\s*(?:сорт[^.!?]{0,60})?без источника[^.!?]{0,40}"
+        r"не (?:называй|угадывай|расписывай)[^.!?]*"
+    ),
+    re.compile(r"(?i)\bне выдумывай\b[^.!?]*"),
+    re.compile(r"(?i)\bне додумывай\b[^.!?]*"),
+    re.compile(
+        r"(?i)(?:,|\s+—|\s+-)?\s*(?:поэтому\s+)?"
+        r"(?:в короткий совет «можно у школы»[^.!?]*"
+        r"|не включай вид в совет «можно у школы»[^.!?]*"
+        r"|вид без проверки не включай"
+        r"|в короткий совет «для школы»[^.!?]*)"
+    ),
+    re.compile(
+        r"(?i),?\s*а в короткий совет «можно у школы» вид без проверки не включай"
+    ),
+)
+
+
+def strip_editor_notes(text: str) -> str:
+    """Remove card instructions that the model otherwise repeats to the user."""
+    if not text:
+        return ""
+    kept: list[str] = []
+    for sentence in _SENTENCE_RE.split(text.strip()):
+        piece = sentence.strip()
+        if not piece or _DROP_SENTENCE.match(piece):
+            continue
+        for pattern in _CLAUSE_CUTS:
+            piece = pattern.sub("", piece)
+        piece = re.sub(r"\s+", " ", piece).strip(" \t,;:—-")
+        if piece:
+            kept.append(piece)
+    return " ".join(kept)
+
+
 _FIELD_RE = re.compile(r"^\*\*([^*]+):\*\*\s*(.*)$")
 
 _PREFERRED = (
@@ -70,7 +123,9 @@ def compact_evidence(title: str, body: str, limit: int) -> str:
         preferred_rank = {name: index for index, name in enumerate(_PREFERRED)}
         fields.sort(key=lambda item: preferred_rank.get(item[0], 1000))
         for name, value in fields:
-            value = " ".join(value.split())
+            value = strip_editor_notes(" ".join(value.split()))
+            if not value:
+                continue
             if len(value) > 400:
                 value = value[:400].rstrip() + "…"
             lines.append(f"{name}: {value}")
@@ -78,7 +133,10 @@ def compact_evidence(title: str, body: str, limit: int) -> str:
             if len(draft) >= limit:
                 return _clip(draft, limit)
         return _clip("\n".join(lines), limit)
-    return _clip(f"## {title}\n{body.strip()}", limit)
+    body = strip_editor_notes(body.strip())
+    if not body:
+        return ""
+    return _clip(f"## {title}\n{body}", limit)
 
 
 def format_plant_evidence(
@@ -102,7 +160,9 @@ def format_plant_evidence(
         value = fields.get(name)
         if not value:
             continue
-        value = " ".join(value.split())
+        value = strip_editor_notes(" ".join(value.split()))
+        if not value:
+            continue
         if len(value) > 280:
             value = value[:280].rstrip() + "…"
         lines.append(f"{name}: {value}")

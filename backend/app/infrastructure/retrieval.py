@@ -32,8 +32,8 @@ TITLE_HIT_BOOST = 8.0
 MIN_LEXICAL_SCORE = 6.0
 MIN_TERM_OVERLAP = 2
 # Soft fill for open hybrid: stop when compact evidence reaches this size.
-OPEN_EVIDENCE_BUDGET = 4000
-PLANT_EVIDENCE_BUDGET = 8000
+OPEN_EVIDENCE_BUDGET = 2000
+PLANT_EVIDENCE_BUDGET = 2000
 
 _CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
 _LATIN_LINE_PREFIX = "**Латынь:**"
@@ -157,7 +157,12 @@ class HybridRetriever:
     ) -> list[tuple[str, str]]:
         if is_weak_question(question) or not self._documents:
             return []
-        query = build_search_query(question, window)
+        named_now = self._catalog.names_specific_plant(question)
+        query = build_search_query(
+            question,
+            window,
+            current_names_plants=named_now,
+        )
         plan = self._catalog.plan(query)
         if plan.mode in {"lookup", "filter"} and plan.plants:
             return self._pack_plants(plan.plants, plan.aspects)

@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from app.domain.dialog import recent_exchange
 from app.domain.evidence import compact_evidence
 from app.domain.followups import split_followups
 
@@ -17,9 +18,8 @@ SYSTEM_PROMPT = """
 Отвечай по-русски, коротко и ясно, как живой человек в чате.
 Пиши просто: школьнику, родителю и учителю без лекции и без сюсюканья.
 
-На обычный вопрос по теме: 3–5 коротких предложений (максимум два коротких абзаца).
-Сначала одно короткое вступление по делу, затем нужные факты, в конце короткий вывод
-и один живой вопрос, который продолжает разговор. Не пересказывай карточку целиком
+На обычный вопрос по теме: 2–4 коротких предложения прямо по вопросу, без воды.
+Без обязательного вступления, вывода и вопроса в конце. Не пересказывай карточку целиком
 и не делай длинный список, если хватает короткого ответа.
 Приветствие, отказ от посторонней темы или «по этому не скажу точно» — совсем коротко,
 без вступления и вывода.
@@ -46,8 +46,8 @@ HTML, код и лишние звёздочки. Справка ниже — т�
 и пригласи вернуться к растениям Новороссийска. На провокации и оскорбления не отвечай
 по сути: короткий отказ и приглашение задать вопрос по теме.
 
-Если человек отсылается к предыдущим репликам, опирайся на окно диалога.
-Если вопрос новый и самостоятельный, не тащи старую тему.
+Если человек отсылается к предыдущим репликам, опирайся на последний обмен диалога.
+Если вопрос новый и самостоятельный, не тащи прошлую тему.
 Геопозицию не проси. Если человек сам назвал район, улицу или место, учти мезозону
 из справки. Если место не названо, говори в масштабе города.
 Фото не разбираешь. Имена людей и личные данные не повторяй и не запоминай.
@@ -77,7 +77,7 @@ _NO_MATERIALS_NOTE = (
     "Не упоминай базу, материалы, поиск и устройство бота."
 )
 
-_MATERIALS_BUDGET = 8000
+_MATERIALS_BUDGET = 2000
 
 
 class SendText(Protocol):
@@ -148,15 +148,16 @@ def answer_user_message(
 ) -> None:
     t0 = time.perf_counter()
     window = deps.load_window(chat_id)
+    context = recent_exchange(window)
     t_window = time.perf_counter()
-    fragments = deps.search_documents(text, window)
+    fragments = deps.search_documents(text, context)
     t_search = time.perf_counter()
     plant_context = ""
     if deps.load_plant_context is not None:
         plant_context = deps.load_plant_context(chat_id, plant_id) or ""
     t_platform = time.perf_counter()
     raw = deps.complete(
-        _build_model_messages(window, fragments, text, plant_context=plant_context)
+        _build_model_messages(context, fragments, text, plant_context=plant_context)
     ).strip()
     t_model = time.perf_counter()
     reply, buttons = split_followups(raw)

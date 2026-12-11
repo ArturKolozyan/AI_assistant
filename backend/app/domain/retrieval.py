@@ -158,32 +158,38 @@ def is_weak_question(question: str) -> bool:
     return not content_tokens(tokenize(question)) and not has_anaphora(question)
 
 
+def previous_user_question(window: Sequence[dict[str, str]]) -> str:
+    for turn in reversed(window):
+        if turn.get("role") == "assistant":
+            continue
+        text = str(turn.get("text", "")).strip()
+        if text:
+            return text
+    return ""
+
+
 def build_search_query(
     question: str,
     window: Sequence[dict[str, str]],
     limit: int = QUERY_CONTEXT_CHARS,
+    *,
+    current_names_plants: bool = False,
 ) -> str:
+    """Current question, plus only the previous user question for a short follow-up."""
     question = question.strip()
-    if not question or not needs_dialog_context(question) or not window:
+    if (
+        not question
+        or current_names_plants
+        or not needs_dialog_context(question)
+        or not window
+    ):
         return question
-    parts: list[str] = []
-    size = 0
-    for turn in reversed(window):
-        text = str(turn.get("text", "")).strip()
-        if not text:
-            continue
-        remaining = limit - size
-        if remaining <= 0:
-            break
-        if len(text) > remaining:
-            text = text[:remaining]
-        parts.append(text)
-        size += len(text)
-        if size >= limit:
-            break
-    if not parts:
+    previous = previous_user_question(window)
+    if not previous or previous == question:
         return question
-    return (" ".join(reversed(parts)) + " " + question).strip()
+    if len(previous) > limit:
+        previous = previous[:limit].rstrip()
+    return f"{previous} {question}".strip()
 
 
 @dataclass(frozen=True)

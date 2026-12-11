@@ -61,6 +61,29 @@ FILTER_CUES = (
     "можно ли",
 )
 
+_GENERIC_NAME_WORDS = frozenset(
+    {
+        "дерево",
+        "формы",
+        "только",
+        "сорта",
+        "сорт",
+        "виды",
+        "видов",
+        "декоративные",
+        "обыкновенный",
+        "обыкновенная",
+        "устойчивые",
+        "близкие",
+        "местных",
+        "японская",
+        "восточный",
+        "культивары",
+        "cultivars",
+    }
+)
+
+
 DEFAULT_FIELDS = (
     "Латынь",
     "Группа",
@@ -100,10 +123,29 @@ def _norm(text: str) -> str:
 
 
 def _soft_token_match(alias: str, token: str) -> bool:
-    if token.startswith(alias) or alias.startswith(token):
+    if alias == token:
+        return True
+    if len(alias) < 4 or len(token) < 4:
+        return False
+    if token.startswith(alias):
+        return True
+    # A short word must not match a longer name just because it is its prefix.
+    if alias.startswith(token) and len(alias) - len(token) <= 2:
         return True
     # Same 4-char prefix covers many Russian inflections without a stemmer.
-    return len(alias) >= 4 and len(token) >= 4 and alias[:4] == token[:4]
+    return alias[:4] == token[:4] and abs(len(alias) - len(token)) <= 3
+
+
+def _alias_in_text(alias: str, hay: str) -> bool:
+    parts = alias.split()
+    tokens = hay.split()
+    if not parts or not tokens:
+        return False
+    width = len(parts)
+    for start in range(len(tokens) - width + 1):
+        if all(_soft_token_match(parts[offset], tokens[start + offset]) for offset in range(width)):
+            return True
+    return False
 
 
 def _alias_parts(title: str, latin: str) -> list[str]:
@@ -205,6 +247,18 @@ class PlantCatalog:
         pairs.sort(key=lambda item: len(item[0]), reverse=True)
         self._alias_pairs = pairs
 
+    def names_specific_plant(self, text: str) -> bool:
+        """True when the question names a plant, not a generic catalog word."""
+        hay = _norm(text)
+        if not hay:
+            return False
+        for alias, _record in self._alias_pairs:
+            if alias in _GENERIC_NAME_WORDS:
+                continue
+            if _alias_in_text(alias, hay):
+                return True
+        return False
+
     def resolve_named(self, text: str) -> list[PlantRecord]:
         hay = _norm(text)
         if not hay:
@@ -212,17 +266,9 @@ class PlantCatalog:
         found: list[PlantRecord] = []
         seen: set[str] = set()
         for alias, record in self._alias_pairs:
-            if record.path in seen:
+            if record.path in seen or alias in _GENERIC_NAME_WORDS:
                 continue
-            matched = alias in hay
-            if not matched:
-                for token in hay.split():
-                    if len(token) < 3:
-                        continue
-                    if _soft_token_match(alias, token):
-                        matched = True
-                        break
-            if not matched:
+            if not _alias_in_text(alias, hay):
                 continue
             seen.add(record.path)
             found.append(record)
