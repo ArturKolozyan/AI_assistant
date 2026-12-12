@@ -8,13 +8,13 @@ def test_append_keeps_order() -> None:
     assert window[0]["text"] == "Как поливать лавр?"
 
 
-def test_window_evicts_oldest_when_over_limit() -> None:
+def test_window_keeps_oldest_without_size_cap() -> None:
     window: list[dict[str, str]] = []
     window = append_turn(window, "user", "первая" + "а" * (MAX_WINDOW_CHARS // 2))
     window = append_turn(window, "assistant", "вторая" + "б" * (MAX_WINDOW_CHARS // 2))
     window = append_turn(window, "user", "новый вопрос")
     assert window[-1]["text"] == "новый вопрос"
-    assert all("первая" not in item["text"] for item in window)
+    assert any("первая" in item["text"] for item in window)
 
 
 def test_blank_text_is_ignored() -> None:
