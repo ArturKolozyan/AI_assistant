@@ -14,15 +14,6 @@ def append_turn(messages: list[dict[str, str]], role: str, text: str) -> list[di
         return list(messages)
     updated = [dict(item) for item in messages]
     updated.append({"role": role, "text": text})
-    while _size(updated) > MAX_WINDOW_CHARS and len(updated) > 1:
-        updated = updated[1:]
-    if _size(updated) > MAX_WINDOW_CHARS and updated:
-        overflow = _size(updated) - MAX_WINDOW_CHARS
-        last = updated[-1]["text"]
-        if overflow < len(last):
-            updated[-1]["text"] = last[overflow:]
-        else:
-            updated[-1]["text"] = last[:1]
     return updated
 
 
@@ -53,7 +44,7 @@ def recent_exchange(
     limit: int = MODEL_CONTEXT_CHARS,
 ) -> list[dict[str, str]]:
     """Last user question and the bot reply after it, capped for the model."""
-    if not window or limit <= 0:
+    if not window:
         return []
     last_user = None
     for index in range(len(window) - 1, -1, -1):
@@ -75,15 +66,9 @@ def recent_exchange(
         elif not user_text:
             user_text = piece
     result: list[dict[str, str]] = []
-    remaining = limit
     if user_text:
-        kept = user_text if len(user_text) <= remaining else _clip_tail(user_text, remaining)
-        if kept:
-            result.append({"role": "user", "text": kept})
-            remaining -= len(kept)
+        result.append({"role": "user", "text": user_text})
     assistant_text = " ".join(assistant_parts).strip()
-    if assistant_text and remaining > 0:
-        kept = _clip_tail(assistant_text, remaining)
-        if kept:
-            result.append({"role": "assistant", "text": kept})
+    if assistant_text:
+        result.append({"role": "assistant", "text": assistant_text})
     return result

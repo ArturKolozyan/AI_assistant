@@ -80,9 +80,6 @@ _NO_MATERIALS_NOTE = (
     "Не упоминай базу, материалы, поиск и устройство бота."
 )
 
-_MATERIALS_BUDGET = 2000
-
-
 class SendText(Protocol):
     def __call__(
         self,
@@ -110,17 +107,6 @@ class ChatDependencies:
 
 
 
-def _clip_packed(text: str, limit: int) -> str:
-    if limit <= 0:
-        return ""
-    if len(text) <= limit:
-        return text
-    cut = text.rfind("\n", 0, limit)
-    if cut < limit // 2:
-        cut = limit
-    return text[:cut].rstrip()
-
-
 def _build_model_messages(
     window: list[dict[str, str]],
     fragments: list[tuple[str, str]],
@@ -128,19 +114,15 @@ def _build_model_messages(
     plant_context: str = "",
 ) -> list[dict[str, str]]:
     materials = []
-    remaining = _MATERIALS_BUDGET
     for title, body in fragments:
         stripped = body.strip()
         if stripped.startswith("#"):
-            piece = _clip_packed(stripped, remaining)
+            piece = stripped
         else:
-            piece = compact_evidence(title, body, remaining)
+            piece = compact_evidence(title, body)
         if not piece:
-            break
+            continue
         materials.append(piece)
-        remaining -= len(piece)
-        if remaining <= 0:
-            break
     system = SYSTEM_PROMPT
     if plant_context.strip():
         system += "\n\n" + plant_context.strip()

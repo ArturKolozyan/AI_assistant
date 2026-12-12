@@ -112,9 +112,9 @@ def extract_passport_fields(body: str) -> list[tuple[str, str]]:
     return [(name, value) for name, value in fields if value]
 
 
-def compact_evidence(title: str, body: str, limit: int) -> str:
-    """Build a bounded evidence block for the model from a KB document."""
-    if limit <= 0:
+def compact_evidence(title: str, body: str, limit: int | None = None) -> str:
+    """Build an evidence block for the model from a KB document."""
+    if limit is not None and limit <= 0:
         return ""
     fields = extract_passport_fields(body)
     lines = [f"## {title}"]
@@ -125,27 +125,27 @@ def compact_evidence(title: str, body: str, limit: int) -> str:
             value = strip_editor_notes(" ".join(value.split()))
             if not value:
                 continue
-            if len(value) > 400:
-                value = value[:400].rstrip() + "…"
             lines.append(f"{name}: {value}")
             draft = "\n".join(lines)
-            if len(draft) >= limit:
+            if limit is not None and len(draft) >= limit:
                 return _clip(draft, limit)
-        return _clip("\n".join(lines), limit)
+        joined = "\n".join(lines)
+        return joined if limit is None else _clip(joined, limit)
     body = strip_editor_notes(body.strip())
     if not body:
         return ""
-    return _clip(f"## {title}\n{body}", limit)
+    text = f"## {title}\n{body}"
+    return text if limit is None else _clip(text, limit)
 
 
 def format_plant_evidence(
     title: str,
     fields: dict[str, str],
     keep: Sequence[str],
-    limit: int,
+    limit: int | None = None,
 ) -> str:
     """Compact one plant card to named passport fields only."""
-    if limit <= 0:
+    if limit is not None and limit <= 0:
         return ""
     lines = [f"## {title}"]
     latin = fields.get("Латынь")
@@ -163,10 +163,9 @@ def format_plant_evidence(
         value = strip_editor_notes(" ".join(value.split()))
         if not value:
             continue
-        if len(value) > 280:
-            value = value[:280].rstrip() + "…"
         lines.append(f"{name}: {value}")
         draft = "\n".join(lines)
-        if len(draft) >= limit:
+        if limit is not None and len(draft) >= limit:
             return _clip(draft, limit)
-    return _clip("\n".join(lines), limit)
+    joined = "\n".join(lines)
+    return joined if limit is None else _clip(joined, limit)

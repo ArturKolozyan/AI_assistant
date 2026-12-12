@@ -32,8 +32,6 @@ TITLE_HIT_BOOST = 8.0
 MIN_LEXICAL_SCORE = 6.0
 MIN_TERM_OVERLAP = 2
 # Soft fill for open hybrid: stop when compact evidence reaches this size.
-OPEN_EVIDENCE_BUDGET = 2000
-PLANT_EVIDENCE_BUDGET = 2000
 
 _CYRILLIC_RE = re.compile(r"[А-Яа-яЁё]")
 _LATIN_LINE_PREFIX = "**Латынь:**"
@@ -470,24 +468,16 @@ class HybridRetriever:
         aspects: Sequence[str],
     ) -> list[tuple[str, str]]:
         keep = fields_for_pack(aspects, len(plants))
-        per = max(220, PLANT_EVIDENCE_BUDGET // max(1, len(plants)))
         fragments: list[tuple[str, str]] = []
-        remaining = PLANT_EVIDENCE_BUDGET
         for plant in plants:
-            limit = min(per, remaining)
-            if limit <= 0:
-                break
             if plant.fields:
-                body = format_plant_evidence(
-                    plant.title, plant.fields, keep, limit
-                )
+                body = format_plant_evidence(plant.title, plant.fields, keep)
             else:
                 raw = self._by_path.get(plant.path, (plant.title, ""))[1]
-                body = compact_evidence(plant.title, raw, limit)
+                body = compact_evidence(plant.title, raw)
             if not body:
                 continue
             fragments.append((plant.title, body))
-            remaining -= len(body)
         return fragments
 
     def _open_hybrid(
@@ -571,7 +561,7 @@ class HybridRetriever:
             return self._pack_selection(query, ordered, aspects)
         if _is_definition(query) or _is_timing(query):
             ordered = [path for path in ordered if not _is_plant_path(path)]
-        return self._fill_budget(ordered, OPEN_EVIDENCE_BUDGET, aspects)
+        return self._fill_budget(ordered, None, aspects)
 
 
     def _anchor_sections(self, query: str) -> list[str]:
@@ -636,19 +626,17 @@ class HybridRetriever:
             if lexical <= 0 and best_dense > 0 and dense < best_dense - 0.08:
                 continue
             kept.append(path)
-            if len(kept) >= 6:
-                break
         return kept
 
     def _render_path(
         self,
         path: str,
-        limit: int,
+        limit: int | None = None,
         aspects: Sequence[str] = (),
         keep: Sequence[str] = (),
     ) -> str:
         item = self._by_path.get(path)
-        if item is None or limit <= 0:
+        if item is None or (limit is not None and limit <= 0):
             return ""
         title, body = item
         record = self._catalog._by_path.get(path)
@@ -666,58 +654,22 @@ class HybridRetriever:
     def _fill_budget(
         self,
         ordered_paths: Sequence[str],
-        budget: int,
+        budget: int | None = None,
         aspects: Sequence[str] = (),
         keep_by_path: dict[str, tuple[str, ...]] | None = None,
     ) -> list[tuple[str, str]]:
-        """Share the evidence budget so one long text cannot crowd out the rest."""
-        prepared: list[tuple[str, str, str]] = []
+        """Return the selected documents in full."""
+        fragments: list[tuple[str, str]] = []
         for path in ordered_paths:
             piece = self._render_path(
                 path,
-                budget,
+                None,
                 aspects,
                 (keep_by_path or {}).get(path, ()),
             )
             if not piece:
                 continue
-            title = self._by_path[path][0]
-            prepared.append((path, title, piece))
-        if not prepared:
-            return []
-
-        limits: dict[str, int] = {}
-        pending = [path for path, _title, _piece in prepared]
-        natural = {path: piece for path, _title, piece in prepared}
-        remaining = budget
-        while pending:
-            share = max(1, remaining // len(pending))
-            short = [path for path in pending if len(natural[path]) <= share]
-            if not short:
-                for path in pending:
-                    limits[path] = share
-                break
-            for path in short:
-                limits[path] = len(natural[path])
-                remaining -= len(natural[path])
-                pending.remove(path)
-
-        fragments: list[tuple[str, str]] = []
-        used = 0
-        for path, title, _piece in prepared:
-            limit = limits.get(path, 0)
-            if limit < 80 and len(natural[path]) > limit:
-                continue
-            piece = self._render_path(
-                path,
-                limit,
-                aspects,
-                (keep_by_path or {}).get(path, ()),
-            )
-            if not piece or used + len(piece) > budget:
-                continue
-            fragments.append((title, piece))
-            used += len(piece)
+            fragments.append((self._by_path[path][0], piece))
         return fragments
 
     def _selection_keep(self, record: PlantRecord, question: str) -> tuple[str, ...]:
@@ -750,7 +702,7 @@ class HybridRetriever:
                 ordered.append(name)
         return tuple(ordered)
 
-    def _select_plants(self, question: str, limit: int = 4) -> list[PlantRecord]:
+    def _select_plants(self, question: str, limit: int | None = None) -> list[PlantRecord]:
         groups = _question_groups(question)
         indoor = _asks_indoor(question)
         garden = _asks_garden(question)
@@ -782,7 +734,10 @@ class HybridRetriever:
                 item[1].title,
             )
         )
-        return [record for _score, record in scored[:limit]]
+        records = [record for _score, record in scored]
+        if limit is None:
+            return records
+        return records[:limit]
 
     def _pack_selection(
         self,
@@ -802,40 +757,29 @@ class HybridRetriever:
             if path == "garden.md" and not _asks_garden(query):
                 continue
             general.append(path)
-            if len(general) >= 2:
-                break
         if not plants:
             q = query.lower().replace("ё", "е")
             if "школ" in q or "детск" in q:
                 fallback = [path for path in ordered_paths if not _is_plant_path(path)]
                 return self._fill_budget(
                     general or fallback,
-                    OPEN_EVIDENCE_BUDGET,
+                    None,
                     aspects,
                 )
             plant_paths = [path for path in ordered_paths if _is_plant_path(path)]
             paths = [*general, *plant_paths]
-            return self._fill_budget(paths or list(ordered_paths), OPEN_EVIDENCE_BUDGET, aspects)
+            return self._fill_budget(paths or list(ordered_paths), None, aspects)
 
-        general_budget = 700 if general else 0
-        fragments = self._fill_budget(general, general_budget, aspects) if general else []
-        used = sum(len(piece) for _title, piece in fragments)
-        plant_budget = OPEN_EVIDENCE_BUDGET - used
-        per = max(180, plant_budget // max(1, len(plants)))
+        fragments = self._fill_budget(general, None, aspects) if general else []
         for plant in plants:
-            if plant_budget <= 0:
-                break
-            limit = min(per, plant_budget)
             piece = format_plant_evidence(
                 plant.title,
                 plant.fields,
                 self._selection_keep(plant, query),
-                limit,
             ) if plant.fields else ""
             if not _has_evidence_content(piece):
                 continue
             fragments.append((plant.title, piece))
-            plant_budget -= len(piece)
         return fragments
 
     def _pack_prohibition(
@@ -853,10 +797,7 @@ class HybridRetriever:
             if path == "indoor.md" and not _asks_indoor(query):
                 continue
             general.append(path)
-            if len(general) >= 2:
-                break
-        fragments = self._fill_budget(general, 1100, aspects) if general else []
-        used = sum(len(piece) for _title, piece in fragments)
+        fragments = self._fill_budget(general, None, aspects) if general else []
         restricted = [record for record in self._catalog.records if _listed_restricted(record)]
         restricted.sort(
             key=lambda record: (
@@ -864,20 +805,13 @@ class HybridRetriever:
                 record.title,
             )
         )
-        budget = OPEN_EVIDENCE_BUDGET - used
-        if not restricted or budget <= 0:
+        if not restricted:
             return fragments
-        chosen = restricted[:3]
-        per = max(240, budget // max(1, len(chosen)))
-        for record in chosen:
-            if budget <= 0:
-                break
-            limit = min(per, budget)
+        for record in restricted:
             piece = format_plant_evidence(
                 record.title,
                 record.fields,
                 ("Группа", "Безопасность", "Заметка"),
-                limit,
             ) if record.fields else ""
             low = piece.lower()
             if not _has_evidence_content(piece) or (
@@ -885,5 +819,4 @@ class HybridRetriever:
             ):
                 continue
             fragments.append((record.title, piece))
-            budget -= len(piece)
         return fragments

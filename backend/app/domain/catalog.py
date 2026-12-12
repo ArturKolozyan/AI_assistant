@@ -387,14 +387,6 @@ class PlantCatalog:
 def fields_for_pack(aspects: Sequence[str], plant_count: int) -> tuple[str, ...]:
     if aspects:
         return tuple(aspects)
-    if plant_count >= 6:
-        return (
-            "Свет",
-            "Полив",
-            "Ветер и морская соль",
-            "Можно сажать",
-            "Безопасность",
-        )
     return DEFAULT_FIELDS
 
 
