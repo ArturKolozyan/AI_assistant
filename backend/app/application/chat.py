@@ -89,6 +89,7 @@ class SendText(Protocol):
         chat_id: str,
         text: str,
         buttons: Sequence[str] | None = None,
+        images: Sequence[tuple[bytes, str]] | None = None,
     ) -> None: ...
 
 
@@ -105,6 +106,7 @@ class ChatDependencies:
     send_text: SendText
     send_action: SendAction
     load_plant_context: Callable[[str, str | None], str] | None = None
+    load_plant_images: Callable[[str, str | None], list[tuple[bytes, str]]] | None = None
 
 
 
@@ -184,7 +186,16 @@ def answer_user_message(
         logger.warning("model answer was empty")
         deps.send_text(chat_id, SERVICE_ERROR_REPLY)
         return
-    if buttons:
+    images: list[tuple[bytes, str]] = []
+    if plant_id and deps.load_plant_images is not None:
+        try:
+            images = deps.load_plant_images(chat_id, plant_id) or []
+        except Exception:
+            logger.exception("failed to load plant images chat_id=%s", chat_id)
+            images = []
+    if images:
+        deps.send_text(chat_id, reply, buttons or None, images)
+    elif buttons:
         deps.send_text(chat_id, reply, buttons)
     else:
         deps.send_text(chat_id, reply)

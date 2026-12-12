@@ -6,7 +6,9 @@ from dataclasses import dataclass
 
 from app.domain.start_payload import parse_start_payload
 from app.infrastructure.account_store import AccountStore
-from app.infrastructure.platform_api import PlatformClient, format_plant_context
+from app.domain.platform_reads import photo_paths
+from app.infrastructure.platform_api import format_plant_context
+from app.infrastructure.platform_reads import PlatformReads
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +22,7 @@ LINK_DISABLED = (
 @dataclass(frozen=True)
 class LinkingDependencies:
     accounts: AccountStore
-    platform: PlatformClient
+    platform: PlatformReads
     send_text: Callable[[str, str], None]
     answer: Callable[..., None]
 
@@ -76,7 +78,7 @@ def _try_link(deps: LinkingDependencies, chat_id: str, code: str) -> _LinkResult
 
 def load_plant_context(
     accounts: AccountStore,
-    platform: PlatformClient,
+    platform: PlatformReads,
     chat_id: str,
     plant_id: str | None,
 ) -> str:
@@ -100,3 +102,57 @@ def load_plant_context(
     if grant:
         accounts.touch_grant(chat_id)
     return format_plant_context(plant)
+
+
+def load_plant_images(
+    accounts: AccountStore,
+    platform: PlatformReads,
+    chat_id: str,
+    plant_id: str | None,
+) -> list[tuple[bytes, str]]:
+    if not plant_id:
+        return []
+    link = accounts.get(chat_id)
+    if link is None:
+        return []
+    grant = link.grant_token if link.grant_valid else None
+    plant = platform.get_plant(
+        platform_user_id=link.platform_user_id,
+        plant_id=plant_id,
+        grant_token=grant,
+    )
+    if plant is None:
+        return []
+    images: list[tuple[bytes, str]] = []
+    for paths in photo_paths(plant):
+        for path in paths:
+            downloaded = platform.get_bytes(
+                path,
+                platform_user_id=link.platform_user_id,
+                grant_token=grant,
+            )
+            if downloaded is None:
+                continue
+            content_type, body = downloaded
+            sniffed = _sniff_image(body) or content_type
+            if sniffed not in {"image/png", "image/jpeg", "image/gif", "image/bmp", "image/tiff"}:
+                continue
+            images.append((body, sniffed))
+            break
+    return images
+
+
+def _sniff_image(body: bytes) -> str:
+    if body.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if body.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if body.startswith(b"GIF87a") or body.startswith(b"GIF89a"):
+        return "image/gif"
+    if body.startswith(b"BM"):
+        return "image/bmp"
+    if body.startswith(b"II*\x00") or body.startswith(b"MM\x00*"):
+        return "image/tiff"
+    if body.startswith(b"RIFF") and body[8:12] == b"WEBP":
+        return "image/webp"
+    return ""

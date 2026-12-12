@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.routes import health
+from app.api.routes.mcp import handle_mcp
 from app.api.routes.webhook import handle_webhook
 from app.bootstrap.deps import setup_runtime, teardown_runtime
 
@@ -26,6 +27,7 @@ def create_app() -> FastAPI:
     )
     application.include_router(health.router)
     application.add_api_route("/webhook", handle_webhook, methods=["POST"])
+    application.add_api_route("/mcp", handle_mcp, methods=["POST", "GET", "DELETE"])
     return application
 
 

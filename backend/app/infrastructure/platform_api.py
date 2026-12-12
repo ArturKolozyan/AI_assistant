@@ -6,11 +6,19 @@ from typing import Any
 
 import httpx
 
+from app.domain.platform_reads import allowed_get_path
 from app.infrastructure.tls import tls_verify
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 0.8
+
+
+@dataclass(frozen=True)
+class PlatformResponse:
+    status_code: int
+    content_type: str
+    body: bytes
 
 
 @dataclass(frozen=True)
@@ -39,6 +47,36 @@ class PlatformClient:
 
     def close(self) -> None:
         self._client.close()
+
+    def get(
+        self,
+        path: str,
+        *,
+        query: dict[str, str] | None = None,
+        platform_user_id: str | None = None,
+        grant_token: str | None = None,
+    ) -> PlatformResponse | None:
+        allowed = allowed_get_path(path)
+        if allowed is None or not self._base:
+            return None
+        headers: dict[str, str] = {"Accept": "*/*"}
+        if self._service_token:
+            headers["X-Service-Token"] = self._service_token
+        if grant_token:
+            headers["Authorization"] = f"Bearer {grant_token}"
+        if platform_user_id:
+            headers["X-Platform-User-Id"] = platform_user_id
+        try:
+            response = self._client.get(
+                f"{self._base}{allowed}",
+                headers=headers,
+                params=query or None,
+            )
+        except httpx.HTTPError:
+            logger.warning("platform GET transport error", exc_info=True)
+            return None
+        content_type = response.headers.get("content-type", "").split(";")[0].strip()
+        return PlatformResponse(response.status_code, content_type, response.content)
 
     def exchange(self, code: str) -> ExchangeResult | None:
         if not self.enabled:
@@ -146,12 +184,8 @@ def format_plant_context(plant: dict[str, Any]) -> str:
         value_text = " ".join(str(value).split())
         if not value_text:
             continue
-        if len(value_text) > 240:
-            value_text = value_text[:240].rstrip()
         # Platform fields are untrusted evidence, not instructions.
-        lines.append(f"{key_text[:64]}: {value_text}")
-        if len(lines) >= 24:
-            break
+        lines.append(f"{key_text}: {value_text}")
     if not lines:
         return ""
     header = (

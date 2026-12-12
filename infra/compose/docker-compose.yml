@@ -17,6 +17,7 @@ services:
       DATABASE_URL: postgresql://bot:${POSTGRES_PASSWORD}@postgres:5432/bot
       PLATFORM_API_BASE: ${PLATFORM_API_BASE:-https://green.ano-cst.ru}
       PLATFORM_SERVICE_TOKEN: ${PLATFORM_SERVICE_TOKEN:-}
+      MCP_TOKEN: ${MCP_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy

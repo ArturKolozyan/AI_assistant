@@ -11,3 +11,4 @@ class Settings(BaseSettings):
     database_url: str = ""
     platform_api_base: str = "https://green.ano-cst.ru"
     platform_service_token: str = ""
+    mcp_token: str = ""
