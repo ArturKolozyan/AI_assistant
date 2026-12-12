@@ -130,7 +130,8 @@ class MaxClient:
         if attachments:
             body["attachments"] = attachments
         response = self._client.post("/messages", params=params, json=body)
-        if response.status_code >= 400 and image_tokens:
+        rejected = isinstance(response.status_code, int) and response.status_code >= 400
+        if rejected and image_tokens:
             logger.warning("Max rejected message with images, sending text only")
             body.pop("attachments", None)
             if buttons:

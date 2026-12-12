@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from app.domain.catalog import (
@@ -14,7 +14,6 @@ from app.domain.catalog import (
 from app.domain.evidence import compact_evidence, format_plant_evidence
 from app.domain.retrieval import (
     CANDIDATE_COUNT,
-    LexicalIndex,
     bm25_scores,
     build_lexical_index,
     build_search_query,
@@ -246,7 +245,8 @@ def _question_groups(question: str) -> tuple[str, ...]:
 
 
 def _field_blob(record: PlantRecord) -> str:
-    return " ".join([record.title, record.fields.get("Группа", ""), *record.fields.values()]).lower()
+    parts = [record.title, record.fields.get("Группа", ""), *record.fields.values()]
+    return " ".join(parts).lower()
 
 
 def _listed_restricted(record: PlantRecord) -> bool:
@@ -298,7 +298,13 @@ def _selection_score(record: PlantRecord, question: str) -> float:
     safety = fields.get("Безопасность", "").lower()
     application = fields.get("Применение", "").lower()
     score = 0.0
-    sea = any(cue in q for cue in ("море", "моря", "морю", "морем", "морск", "набереж", "побереж", "соль", "солен", "солён", "солью"))
+    sea = any(
+        cue in q
+        for cue in (
+            "море", "моря", "морю", "морем", "морск", "набереж",
+            "побереж", "соль", "солен", "солён", "солью",
+        )
+    )
     windy = any(cue in q for cue in ("норд", "ветер", "ветра", "ветру"))
     if sea or windy:
         if wind.startswith("очень высокая") or wind.startswith("высокая"):
@@ -313,7 +319,8 @@ def _selection_score(record: PlantRecord, question: str) -> float:
             score += 0.5
         if any(bad in wind for bad in ("не первая", "защищен", "защищён", "низкая")):
             score -= 3
-        if sea and any(cue in f"{wind} {application}" for cue in ("сол", "мор", "набереж", "побереж")):
+        sea_text = f"{wind} {application}"
+        if sea and any(cue in sea_text for cue in ("сол", "мор", "набереж", "побереж")):
             score += 1.5
     if any(cue in q for cue in ("засух", "сухо", "без полив")):
         if watering.startswith("очень низкая"):
@@ -323,7 +330,8 @@ def _selection_score(record: PlantRecord, question: str) -> float:
         elif "низкая" in watering:
             score += 2
     if _asks_shade(q):
-        if light.startswith("полутень") or light.startswith("тень") or "полутень–тень" in light or "полутень-тень" in light:
+        shaded = light.startswith("полутень") or light.startswith("тень")
+        if shaded or "полутень–тень" in light or "полутень-тень" in light:
             score += 5
         elif "тен" in light and not light.startswith("солнце"):
             score += 4
@@ -363,13 +371,15 @@ def _selection_score(record: PlantRecord, question: str) -> float:
         score += 2
     if "склон" in q and "склон" in application:
         score += 3
-    if _asks_garden(q) and "плодов" in fields.get("Группа", "").lower() and not _is_indoor_plant(record):
+    fruit = "плодов" in fields.get("Группа", "").lower()
+    if _asks_garden(q) and fruit and not _is_indoor_plant(record):
         score += 4
     if "школ" in q or "детск" in q:
         group = fields.get("Группа", "").lower()
         if "комнат" in group:
             score -= 5
-        if any(bad in safety for bad in ("ядовит", "недостаточно", "данных мало", "без проверки", "не запрещ")):
+        unsafe = ("ядовит", "недостаточно", "данных мало", "без проверки", "не запрещ")
+        if any(bad in safety for bad in unsafe):
             score -= 4
         elif "дет" in safety or "школ" in safety:
             score -= 2
@@ -568,7 +578,7 @@ class HybridRetriever:
         q = query.lower().replace("ё", "е")
         wanted: list[str] = []
 
-        def want(predicate) -> None:
+        def want(predicate: Callable[[str, str], bool]) -> None:
             for path, title, _body in self._documents:
                 if _is_plant_path(path):
                     continue
@@ -577,7 +587,13 @@ class HybridRetriever:
 
         if "норд" in q:
             want(lambda title, path: "норд-ост" in title)
-        if any(cue in q for cue in ("море", "моря", "морю", "морем", "морск", "набереж", "побереж", "соль", "солен", "солён")):
+        if any(
+            cue in q
+            for cue in (
+                "море", "моря", "морю", "морем", "морск",
+                "набереж", "побереж", "соль", "солен", "солён",
+            )
+        ):
             want(lambda title, path: "море и соль" in title or "набереж" in title)
         if any(cue in q for cue in ("полив", "засух")) or ("лет" in q and "полив" in q):
             want(lambda title, path: "полив" in title or path == "watering.md")
@@ -707,7 +723,13 @@ class HybridRetriever:
     def _selection_keep(self, record: PlantRecord, question: str) -> tuple[str, ...]:
         q = question.lower().replace("ё", "е")
         keep: list[str] = ["Группа"]
-        if any(cue in q for cue in ("море", "моря", "морю", "морем", "морск", "набереж", "побереж", "соль", "солен", "солён", "норд", "ветер")):
+        if any(
+            cue in q
+            for cue in (
+                "море", "моря", "морю", "морем", "морск", "набереж",
+                "побереж", "соль", "солен", "солён", "норд", "ветер",
+            )
+        ):
             keep.extend(["Ветер и морская соль", "Ветер"])
         if any(cue in q for cue in ("засух", "сухо", "полив")):
             keep.append("Полив")
@@ -785,7 +807,12 @@ class HybridRetriever:
         if not plants:
             q = query.lower().replace("ё", "е")
             if "школ" in q or "детск" in q:
-                return self._fill_budget(general or [path for path in ordered_paths if not _is_plant_path(path)], OPEN_EVIDENCE_BUDGET, aspects)
+                fallback = [path for path in ordered_paths if not _is_plant_path(path)]
+                return self._fill_budget(
+                    general or fallback,
+                    OPEN_EVIDENCE_BUDGET,
+                    aspects,
+                )
             plant_paths = [path for path in ordered_paths if _is_plant_path(path)]
             paths = [*general, *plant_paths]
             return self._fill_budget(paths or list(ordered_paths), OPEN_EVIDENCE_BUDGET, aspects)

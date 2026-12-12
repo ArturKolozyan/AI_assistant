@@ -4,9 +4,9 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from app.domain.platform_reads import photo_paths
 from app.domain.start_payload import parse_start_payload
 from app.infrastructure.account_store import AccountStore
-from app.domain.platform_reads import photo_paths
 from app.infrastructure.platform_api import format_plant_context
 from app.infrastructure.platform_reads import PlatformReads
 

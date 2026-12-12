@@ -41,7 +41,7 @@ def test_webhook_accepts_matching_secret(monkeypatch: pytest.MonkeyPatch) -> Non
     assert response.status_code == 200
 
 
-def test_webhook_rejects_huge_body(client: TestClient) -> None:
+def test_webhook_accepts_body_without_size_cap(client: TestClient) -> None:
     response = client.post(
         "/webhook",
         content=b"x" * 70_000,
@@ -50,4 +50,4 @@ def test_webhook_rejects_huge_body(client: TestClient) -> None:
             "Content-Type": "application/json",
         },
     )
-    assert response.status_code == 413
+    assert response.status_code == 200

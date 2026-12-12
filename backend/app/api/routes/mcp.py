@@ -7,12 +7,12 @@ from urllib.parse import urlsplit
 from fastapi import Header, HTTPException, Request, Response
 
 from app.bootstrap.deps import (
+    McpHttpResult,
     dispatch_mcp,
     drop_mcp_session,
     mcp_access_token,
     platform_upstream,
 )
-from app.infrastructure.mcp_server import McpHttpResult
 
 
 async def handle_mcp(

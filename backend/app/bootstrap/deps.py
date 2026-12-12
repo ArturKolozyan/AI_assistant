@@ -19,7 +19,7 @@ from app.infrastructure.gigachat_api import GigaChatClient
 from app.infrastructure.knowledge import knowledge_base_path, load_documents
 from app.infrastructure.max_api import MaxClient
 from app.infrastructure.mcp_client import McpClient
-from app.infrastructure.mcp_server import McpSessions, handle_mcp_payload
+from app.infrastructure.mcp_server import McpHttpResult, McpSessions, handle_mcp_payload
 from app.infrastructure.platform_api import PlatformClient
 from app.infrastructure.platform_reads import PlatformReads
 from app.infrastructure.processed_store import ProcessedMessageStore
@@ -181,11 +181,9 @@ def mcp_access_token() -> str:
     return get_settings().mcp_token
 
 
-def dispatch_mcp(payload: object, session_id: str | None):
+def dispatch_mcp(payload: object, session_id: str | None) -> McpHttpResult:
     platform = _platform
     if platform is None:
-        from app.infrastructure.mcp_server import McpHttpResult
-
         return McpHttpResult(503)
     return handle_mcp_payload(payload, platform, _mcp_sessions, session_id)
 
