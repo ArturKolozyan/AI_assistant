@@ -63,23 +63,27 @@ class PlatformReads:
         platform_user_id: str,
         plant_id: str,
         grant_token: str | None,
-    ) -> dict[str, Any] | None:
+    ) -> tuple[dict[str, Any] | None, int | None]:
         if not self._platform.enabled:
-            return None
+            return None, None
         if not plant_id.isdigit():
-            return None
+            return None, None
         response = self.get(
             f"/api/v1/plants/{plant_id}/",
             platform_user_id=platform_user_id,
             grant_token=grant_token,
         )
-        if response is None or response.status_code >= 400:
-            return None
+        if response is None:
+            return None, None
+        if response.status_code >= 400:
+            return None, response.status_code
         try:
             data = json.loads(response.body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
-            return None
-        return data if isinstance(data, dict) else None
+            return None, response.status_code
+        if not isinstance(data, dict):
+            return None, response.status_code
+        return data, response.status_code
 
     def get_bytes(
         self,
@@ -87,12 +91,14 @@ class PlatformReads:
         *,
         platform_user_id: str | None = None,
         grant_token: str | None = None,
-    ) -> tuple[str, bytes] | None:
+    ) -> tuple[tuple[str, bytes] | None, int | None]:
         response = self.get(
             path,
             platform_user_id=platform_user_id,
             grant_token=grant_token,
         )
-        if response is None or response.status_code >= 400 or not response.body:
-            return None
-        return response.content_type, response.body
+        if response is None:
+            return None, None
+        if response.status_code >= 400 or not response.body:
+            return None, response.status_code
+        return (response.content_type, response.body), response.status_code

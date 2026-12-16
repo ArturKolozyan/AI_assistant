@@ -87,12 +87,15 @@ def load_plant_context(
     link = accounts.get(chat_id)
     if link is None:
         return ""
-    grant = link.grant_token if link.grant_valid else None
-    plant = platform.get_plant(
+    grant = link.grant_token
+    plant, status = platform.get_plant(
         platform_user_id=link.platform_user_id,
         plant_id=plant_id,
         grant_token=grant,
     )
+    if status == 401 and grant:
+        accounts.delete(chat_id)
+        return ""
     if plant is None:
         return (
             "Паспорт растения с платформы сейчас недоступен. "
@@ -115,22 +118,28 @@ def load_plant_images(
     link = accounts.get(chat_id)
     if link is None:
         return []
-    grant = link.grant_token if link.grant_valid else None
-    plant = platform.get_plant(
+    grant = link.grant_token
+    plant, status = platform.get_plant(
         platform_user_id=link.platform_user_id,
         plant_id=plant_id,
         grant_token=grant,
     )
+    if status == 401 and grant:
+        accounts.delete(chat_id)
+        return []
     if plant is None:
         return []
     images: list[tuple[bytes, str]] = []
     for paths in photo_paths(plant):
         for path in paths:
-            downloaded = platform.get_bytes(
+            downloaded, photo_status = platform.get_bytes(
                 path,
                 platform_user_id=link.platform_user_id,
                 grant_token=grant,
             )
+            if photo_status == 401 and grant:
+                accounts.delete(chat_id)
+                return []
             if downloaded is None:
                 continue
             content_type, body = downloaded
